@@ -773,6 +773,15 @@ const EXPRESS: Record<string, string> = { smile: "happy", smiles: "happy", grin:
 /** Words of a name: "the old door" → "old door". */
 const bare = (s: string) => s.trim().replace(/^["“']|["”']$/g, "").replace(/^(the|a|an|his|her|their|its|towards?|to|at|on|over|up to)\s+/i, "").replace(/^(the|a|an|his|her|their|its)\s+/i, "").trim();
 
+/** Scene Phase 9: whether a phrase names `id` exactly (its id or name, spaces as dashes), not by its last word. */
+function exactName(doc: SceneDoc, phrase: string, id: string): boolean {
+  const s = bare(phrase).toLowerCase().replace(/[.!?]+$/, ""), i = id.toLowerCase();
+  if (s === i || s.replace(/\s+/g, "-") === i || s.replace(/\s+/g, "") === i) return true;
+  const o = objectsOf(doc).find((x) => x.id === id);
+  const c = sceneCameraDefs(doc).find((x) => x.id === id);
+  return (typeof o?.name === "string" && o.name.toLowerCase() === s) || (!!c && (c.name ?? "").toLowerCase() === s);
+}
+
 /** Resolve a name to an object id: id or name, case-insensitive; "camera" / "us" / "the camera" → "camera". */
 export function resolveName(doc: SceneDoc, raw: string): string | undefined {
   const s = bare(raw).toLowerCase().replace(/[.!?]+$/, "");
@@ -826,7 +835,9 @@ function parseClause(doc: SceneDoc, clause: string, prevWho: string | undefined,
   const words = c.split(/\s+/);
   let who: string | undefined, rest = c;
   for (let n = Math.min(4, words.length - 1); n >= 1; n--) {
-    const id = resolveName(doc, words.slice(0, n).join(" "));
+    const phrase = words.slice(0, n).join(" "), id = resolveName(doc, phrase);
+    // Several words name the subject only exactly ("old man"), not by their last word ("Ana gives the cup" is not the cup).
+    if (id && n > 1 && !exactName(doc, phrase, id)) continue;
     if (id) { who = id; rest = words.slice(n).join(" "); break; }
   }
   // "close-up on B", "cut to a wide shot" without a subject: camera.

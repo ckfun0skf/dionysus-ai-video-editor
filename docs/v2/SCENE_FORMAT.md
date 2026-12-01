@@ -243,7 +243,7 @@ An object with `character` is a humanoid. Every field is optional; a scene witho
 | `character.rig` | GLB only: `"auto"` (default: Mixamo names, `pelvis` / `upperarm_l` / `thigh_r`… are recognised) or `{ "<humanoid bone>": "<node name>" }` with VRM bone names (`hips`, `spine`, `chest`, `upperChest`, `neck`, `head`, `left/rightShoulder`, `UpperArm`, `LowerArm`, `Hand`, `UpperLeg`, `LowerLeg`, `Foot`, `Toes`, `Eye`). Missing required bones are warned about |
 | `character.idle` / `walk` / `run` | the clips used for idling and locomotion (default the built-in `idle`, `walk`, `run`) |
 | `character.blink` | automatic blinking, seeded by the object's id (default `true`) |
-| `character.expressions` | expressions from 0 s: `happy`, `angry`, `sad`, `surprised`, `relaxed`, `blink` and the visemes `aa`, `ih`, `ou`, `ee`, `oh` (0–1) |
+| `character.expressions` | expressions from 0 s: `happy`, `angry`, `sad`, `surprised`, `relaxed`, `blink`, the visemes `aa`, `ih`, `ou`, `ee`, `oh` and (Phase 9) the blended `laugh`, `worried`, `tired`, `thinking`, `disgusted`, `shy`, `smirk`, `determined` (0–1) |
 
 **Animation.** Clips are defined on a **normalized humanoid** (T-pose, facing +z, y up, every rest rotation identity)
 and mapped onto each rig: the mannequin directly, a VRM through its normalized bones, a GLB through each bone's rest
@@ -276,7 +276,7 @@ blended into walking / running by speed, then the sit pose by its weight, then g
 **Faces.** VRM: its expressions (presets). GLB: morph targets matched by name (`happy` / `joy` / `smile`, `blink` /
 `eyesClosed`, `aa` / `a` / `viseme_aa`, …). Mannequin: eyes close and widen, brows tilt, the mouth opens and smiles.
 
-**Not yet** (later phases): foot IK on uneven ground, eye IK separate from the head, retargeting between rigs with
+**Not yet** (later phases): retargeting between rigs with
 very different rest poses beyond rest-rotation correction, and lip sync from a project audio asset by id (use the
 editor's audio file picker or give visemes).
 
@@ -750,6 +750,68 @@ per shot) with *Film the sequence after this clip* adds the shots on the clip's 
 against the Phase 5/6 flow (28 calls, 190,798 characters, 2 contact sheets): −99.6 %. Renders:
 [before](benchmark/phase8-before.jpg) (the Phase 7 template shot) and [after](benchmark/phase8-after.jpg) (from
 `film_shot`); [the 4-shot sequence](benchmark/phase8-sequence.jpg), one frame per shot.
+
+## Character acting (Scene Phase 9, #364)
+
+Characters act without the agent animating by hand: a bigger clip library, moods that pick a clip variant and the face
+together, foot and hand IK, eyes that lead the head and an expressive face. Every field is optional; a character
+without `acting` or a mood is drawn exactly as before. Every pose is still a pure function of the scene and `t`.
+
+| Field | Notes |
+|---|---|
+| `character.acting` | `true`, or `{ feet?, ground?, eyes?, face?, turn? }` (each default `true` inside the object) — **feet**: foot IK, each foot on the ground under it (no floating or sinking; the hips drop so both legs reach; planted feet lie flat on a slope); **ground**: the body follows the terrain's height as it walks (when it was placed on the terrain); **eyes**: the eyes reach a `lookAt` target in about 0.15 s and the head follows a beat later, small seeded eye movements, a blink when the gaze swings more than 25°; **face**: blended expressions on the mannequin's expressive face, coarticulated lip sync; **turn**: small steps while turning in place. Off when absent. Characters made by templates, `stage_scene`, `use_asset` and the editor get `acting: true` |
+| `character.mood` | the mood from 0 s (see below) |
+
+**Clip library.** Added to the Phase 2 clips (all on the normalized humanoid, so they play on the mannequin, VRM and
+humanoid GLBs): walks `walkHappy`, `walkTired`, `walkSneaky`, `walkHurried`, `walkProud` (each with its stride);
+`turnStep`; idles `idleHappy`, `idleTired`, `idleSad`, `idleNervous`, `idleAngry`, `idleProud`; conversation (upper
+body) `listen`, `talkExcited`, `talkAngry`, `think`, `crossArms`, `handsOnHips`; reactions (upper body, once)
+`surprise`, `laugh`, `shrug`, `shake`; objects `pickUp` (full body) and `handOver`; sitting poses `sitRelaxed`,
+`sitForward`.
+
+**Moods** (`neutral`, `happy`, `sad`, `angry`, `nervous`, `tired`, `sneaky`, `hurried`, `excited`, `calm`, `proud`,
+`shy`, `thoughtful`, `surprised`, `bored`): each picks the walk, idle, talk and sit variants, adds a posture on top of
+any clip (so a library walk carries it too) and sets the face; the change crossfades over the event's `dur`. A library
+clip the character names in `idle` / `walk` keeps playing (the mood then changes its posture and face).
+
+**Blended expressions** `laugh`, `worried`, `tired`, `thinking`, `disgusted`, `shy`, `smirk`, `determined` (0–1, in
+`expressions` and the `expression` call) mix the presets (laugh = happy + an open mouth, worried = sad + surprised …),
+so they show on VRM and GLB morph targets too; with `acting` the mannequin's face reads them on its own channels: brows
+that rise, knit and lift one-sided, lids, happy-eye arcs, a mouth that opens, widens and rounds, a one-sided smile or a
+frown, blush.
+
+**Lip sync** (with `acting`): visemes from the text by sound — vowel groups and diphthongs, the lips closing on m / b / p,
+rounding on w / oo / sh, pauses at word gaps and punctuation — crossfading from key to key (audio keys too). The
+editor's *From audio file…* now follows the energy with a quick attack and slower release and closes the mouth where a
+sound ends.
+
+**New and extended calls:**
+
+| Call | Arguments | What it does |
+|---|---|---|
+| `mood` | `value`: a mood | sets the mood over `dur` (default 0.5 s): variants, posture and face together |
+| `walkTo` / `runTo` | + `mood?` | this walk's variant and speed (tired 0.75×, hurried 1.4× … when no `speed`) |
+| `sit` | + `pose?`: `upright` (default), `relaxed`, `forward` | the sit pose (without one, a tired or sad mood picks its own) |
+| `gesture` | `clip` | `talk` plays the mood's talk variant (`talkAngry`, `talkExcited`) |
+| `reach` | `target` (object id, character or point), `mode?` (`touch` default, `point`, `hold`), `hand?`, `weight?` 0–1 | arm IK: the palm on the target, or the arm straight along the line to it; blends over `dur` (default 0.4 s); weight 0 lets go |
+| `give` | `object` (held), `to` (a character) | both reach out to the point between them; the object changes hands 0.6 s in |
+| `turnTo` | | with `acting`, turns of 20° or more step in place |
+| `pickUp` | | with `acting`, the hand reaches for the object first and the character bends down for something low (`pickUp` clip); it takes the object 0.45 s (0.8 s low) in |
+
+**State** (with `acting`): `posture`, `ground: { y, gx, gz }` (the terrain's height and slope under the character, for
+the page's foot IK), `eyes: { target?, weight, offset: [yaw, pitch] }`, `hands: [{ hand, target, weight, mode }]`,
+`face` (the mannequin's channels) and `mood`; `expressions` carries the presets with blended expressions mixed in.
+
+**Acting in words.** `block_action` and `film_shot` take adverbs that pick the mood for the beat — *nervously, anxiously,
+angrily, furiously, tiredly, wearily, happily, cheerfully, sadly, sneakily, stealthily, hurriedly, quickly, in a hurry,
+excitedly, calmly, proudly, confidently, shyly, thoughtfully, lazily* — ("Ana walks nervously to the door" = a `mood`
+event and `walkTo { mood: "nervous" }`), and new beats: *listens (to X)*, *laughs*, *shrugs*, *shakes her head*,
+*gasps*, *thinks*, *crosses his arms*, *puts her hands on her hips*, *gives X to Y*, *touches X*, *becomes / looks /
+gets nervous …* (a mood). For acting characters, a line or *talks to* someone makes the speaker look at them and talk
+with the hands while the other looks back, listens and nods; *points at X* aims the arm (`reach` point).
+
+**Editor**: a character's **Acting** check box (and its parts) and **Mood**; the event form has `mood`, `reach`,
+`give`, the walk's mood and the sit pose; the expression fields list the blended expressions.
 
 ## Validation
 

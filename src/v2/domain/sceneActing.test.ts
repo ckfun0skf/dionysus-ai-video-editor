@@ -222,7 +222,7 @@ describe("Scene Phase 9: block_action acts", () => {
   it("adverbs set the mood and the walk's variant; lines bring listening", () => {
     const d = set();
     expect(d.objects!.find((o) => o.id === "ana")!.character!.acting).toBe(true);
-    const r = ok(blockAction(d, { text: "Ana walks nervously to the lamp. Ana angrily says to Ben \"Where were you?\"" }));
+    const r = ok(blockAction(d, { text: "Ana walks nervously to the lamp. Ana angrily says to Ben \"Where were you all this time, my friend?\"" }));
     const calls = r.events.map((e) => `${e.obj}.${e.call}${e.call === "mood" || e.call === "gesture" ? `:${(e.args as { value?: string; clip?: string }).value ?? (e.args as { clip?: string }).clip}` : ""}`);
     expect(calls).toEqual(expect.arrayContaining(["ana.mood:nervous", "ana.walkTo", "ana.mood:angry", "ana.speak", "ana.lookAt", "ana.gesture:talk", "ben.lookAt", "ben.gesture:listen", "ben.gesture:nod"]));
     expect((r.events.find((e) => e.call === "walkTo")!.args as { mood: string }).mood).toBe("nervous");
