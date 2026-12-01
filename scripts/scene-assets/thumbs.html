@@ -1,0 +1,84 @@
+<!doctype html>
+<!--
+  Scene Phase 6 (#361): renders the built-in set's thumbnail sheet (public/assets/scene/thumbs.jpg + thumbs.json).
+  Serve the app (npm run dev), open this page from any static server with ?app=<the app's URL ending in />, e.g.
+  ?app=http://localhost:3000/dionysus-ai-video-editor/ , then run `await makeSheet()` in the console: it returns the
+  sheet as a data: URL and the JSON (cell, cols, ids) to save next to manifest.json; then run build.mjs again so the
+  catalog gets each asset's thumbnail index.
+-->
+<html><head><meta charset="utf-8"><title>Scene asset thumbnails</title>
+<script>
+  const app = new URLSearchParams(location.search).get("app") || "/";
+  document.write(`<script type="importmap">${JSON.stringify({ imports: { three: app + "vendor/three-0.160.0.module.min.js" } })}<\/script>`);
+</script>
+</head><body style="margin:0;background:#222">
+<script type="module">
+const app = new URLSearchParams(location.search).get("app") || "/";
+const THREE = await import("three");
+const { GLTFLoader } = await import(app + "vendor/three-gltfloader-0.160.0.min.js");
+const { RGBELoader } = await import(app + "vendor/three-look-0.160.0.min.js");
+const CELL = 96, COLS = 12, SS = 2;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(CELL * SS, CELL * SS); renderer.outputColorSpace = THREE.SRGBColorSpace;
+const gltf = new GLTFLoader();
+const base = app + "assets/scene/";
+const BG = { model: "#dfe6ea", character: "#e7e0d6", animation: "#d9e2ef" };
+
+function frame(scene, obj, yaw = 35, pitch = 18, fit = 1) {
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj, true), c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
+  const r = Math.max(s.x, s.y, s.z) * 0.6 * fit, cam = new THREE.PerspectiveCamera(30, 1, 0.01, 1000);
+  const yr = yaw * Math.PI / 180, pr = pitch * Math.PI / 180, d = r / Math.tan(15 * Math.PI / 180);
+  cam.position.set(c.x + Math.sin(yr) * Math.cos(pr) * d, c.y + Math.sin(pr) * d, c.z + Math.cos(yr) * Math.cos(pr) * d);
+  cam.lookAt(c);
+  renderer.render(scene, cam);
+}
+function lit(bg) {
+  const scene = new THREE.Scene(); scene.background = new THREE.Color(bg);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a68, 1.7));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(3, 5, 4); scene.add(sun);
+  return scene;
+}
+let actor;
+async function draw(a) {
+  if (a.kind === "model" || a.kind === "character") {
+    const g = await gltf.loadAsync(base + a.file), scene = lit(BG[a.kind]);
+    scene.add(g.scene);
+    frame(scene, g.scene, a.kind === "character" ? 20 : 35, a.kind === "character" ? 8 : 18, a.kind === "character" ? 0.95 : 1);
+  } else if (a.kind === "animation") {
+    actor ??= await gltf.loadAsync(base + "characters/character-woman.glb");
+    const clip = (await gltf.loadAsync(base + a.file)).animations[0];
+    const scene = lit(BG.animation); scene.add(actor.scene);
+    const mixer = new THREE.AnimationMixer(actor.scene);
+    mixer.clipAction(clip).play(); mixer.setTime(clip.duration * 0.35);
+    frame(scene, actor.scene, 60, 8, 1.05);
+    mixer.stopAllAction(); scene.remove(actor.scene);
+  } else if (a.kind === "hdri") {
+    const tex = await new RGBELoader().loadAsync(base + a.file);
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    const scene = new THREE.Scene(); scene.background = tex;
+    const cam = new THREE.PerspectiveCamera(70, 1, 0.1, 10); cam.lookAt(0, 0.25, -1);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.render(scene, cam); renderer.toneMapping = THREE.NoToneMapping;
+  } else if (a.kind === "texture") {
+    const tex = await new THREE.TextureLoader().loadAsync(base + a.file); tex.colorSpace = THREE.SRGBColorSpace;
+    const scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2);
+    scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: tex })));
+    renderer.render(scene, cam);
+  }
+}
+window.makeSheet = async () => {
+  const man = await (await fetch(base + "manifest.json")).json();
+  const list = man.assets;
+  const rows = Math.ceil(list.length / COLS);
+  const sheet = document.createElement("canvas"); sheet.width = CELL * COLS; sheet.height = CELL * rows;
+  const g = sheet.getContext("2d"); g.fillStyle = "#333"; g.fillRect(0, 0, sheet.width, sheet.height);
+  const ids = [];
+  for (let i = 0; i < list.length; i++) {
+    try { await draw(list[i]); g.drawImage(renderer.domElement, (i % COLS) * CELL, Math.floor(i / COLS) * CELL, CELL, CELL); } catch (e) { console.warn(list[i].id, e); }
+    ids.push(list[i].id);
+  }
+  document.body.appendChild(sheet);
+  return { sheet: sheet.toDataURL("image/jpeg", 0.85), json: { cell: CELL, cols: COLS, ids } };
+};
+window.ready = true;
+</script></body></html>

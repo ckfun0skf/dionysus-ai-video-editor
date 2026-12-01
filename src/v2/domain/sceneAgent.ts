@@ -25,6 +25,7 @@ import { SCENE_SCRIPT_MAX, scriptParamsProblem, scriptProblems, type SceneScript
 import { applyScenePreset, blockAction, setMood, stageScene, type Beat, type MoodSpec, type StageBrief } from "./sceneStage";
 import type { AssetVersion } from "./model";
 import { addLibraryAsset, addLibraryFile, addWorldPiece, removeLibraryFile, sceneLibrary, setSceneWind, WORLD_RECIPES } from "./sceneWorldEdit";
+import { closeAssetIds, findSceneAsset, placeSceneAsset, sceneFileTable, type SceneLibraryStore } from "./sceneAssets";
 
 /** A scene version's media: the JSON blob at 1920×1080, no length (a scene's length is free, like a code clip's). */
 export const sceneMediaRef = (blobKey: string): AssetVersion["media"] => ({ blobKey, mime: SCENE_MIME, width: 1920, height: 1080 });
@@ -37,9 +38,14 @@ export const SCENE_EDIT_TOOLS = [
   "stage_scene", "block_action", "set_mood", "apply_scene_preset",
   // Scene Phase 5 (#354): world building — recipes (terrain, forest, grass, stream, fireflies…) and the asset library.
   "build_world", "set_scene_library",
+  // Scene Phase 6 (#361): the shared asset library — an asset or building block by id or name into the scene.
+  "use_asset",
 ] as const;
 export type SceneEditTool = (typeof SCENE_EDIT_TOOLS)[number];
 export const isSceneEditTool = (n: string): n is SceneEditTool => (SCENE_EDIT_TOOLS as readonly string[]).includes(n);
+
+/** Scene Phase 6 (#361): what the pure tools may read beyond the scene: the project's 3D asset library. */
+export interface SceneToolContext { lib?: SceneLibraryStore }
 
 export type SceneToolResult = { ok: true; doc: SceneDoc; info: Record<string, unknown>; warnings: string[] } | { ok: false; error: string };
 
@@ -170,7 +176,7 @@ const eventInfo = (doc: SceneDoc, i: number) => ({ index: i, event: eventsOf(doc
  * Apply scene tool `name` to `doc` with the tool's input. Pure; `{ ok: false, error }` names what to fix and the valid
  * choices. `info` is what the tool reports (ids, indices, counts).
  */
-export function applySceneTool(name: SceneEditTool, doc: SceneDoc, a: Record<string, unknown>): SceneToolResult {
+export function applySceneTool(name: SceneEditTool, doc: SceneDoc, a: Record<string, unknown>, ctx: SceneToolContext = {}): SceneToolResult {
   switch (name) {
     case "add_scene_object": {
       const file = a.file;
@@ -180,7 +186,7 @@ export function applySceneTool(name: SceneEditTool, doc: SceneDoc, a: Record<str
         if (!/\.(glb|vrm)$/i.test(file.name)) return fail("Only .glb models (and .vrm characters) can be added (a binary glTF in one file).");
         ({ doc: d, id } = addSceneModel(doc, file.name, file.dataUrl, numOk(a.size) ? a.size : undefined));
       } else if (typeof a.model === "string") {
-        if (!isObj(doc.files) || typeof doc.files[a.model] !== "string") return fail(`No file "${a.model}" in the scene. Files: ${Object.keys(isObj(doc.files) ? doc.files : {}).join(", ") || "none"}. Give "file" { name, dataUrl } to add one.`);
+        if (typeof sceneFileTable(doc)[a.model] !== "string") return fail(`No file "${a.model}" in the scene. Files: ${Object.keys(sceneFileTable(doc)).join(", ") || "none"}. Give "file" { name, dataUrl } to add one, or use_asset for a library asset.`);
         ({ doc: d, id } = addSceneObject(doc, "box"));
         d = updateSceneObject(d, id, { model: a.model, shape: undefined, size: numOk(a.size) ? a.size : 1.6 });
       } else {
@@ -222,7 +228,7 @@ export function applySceneTool(name: SceneEditTool, doc: SceneDoc, a: Record<str
       if (a.props !== undefined && !isObj(a.props)) return fail(`"props" must be an object of fields: ${OBJECT_KEYS.join(", ")}.`);
       const p = objectPatch(isObj(a.props) ? a.props : {});
       if ("error" in p) return fail(p.error);
-      if ("model" in p.patch && typeof p.patch.model === "string" && !(isObj(d.files) && typeof d.files[p.patch.model] === "string")) return fail(`No file "${p.patch.model}" in the scene. Files: ${Object.keys(isObj(d.files) ? d.files : {}).join(", ") || "none"}.`);
+      if ("model" in p.patch && typeof p.patch.model === "string" && typeof sceneFileTable(d)[p.patch.model] !== "string") return fail(`No file "${p.patch.model}" in the scene. Files: ${Object.keys(sceneFileTable(d)).join(", ") || "none"}.`);
       d = applyObjectPatch(d, id, p.patch);
       const k = objectsOf(d).findIndex((o) => o.id === id);
       return done(doc, d, { objectId: id, object: objectsOf(d)[k] }, [`objects[${k}]`]);
@@ -411,7 +417,7 @@ export function applySceneTool(name: SceneEditTool, doc: SceneDoc, a: Record<str
       // Scene Phase 4: a brief → set pieces, characters, mood and cameras (domain/sceneStage.ts).
       if (a.brief === undefined || !isObj(a.brief)) return fail('"brief" must be { name?, durationSec?, stage?, style?, mood?, set?: [{ id?, kind, at?, facing?, size?, color? }], characters?: [{ id?, name?, at?, facing?, body? }], cameras?: [{ id?, subject?, shot?, angle?, height?, focalLength?, at? }] }.');
       if (a.replace !== undefined && typeof a.replace !== "boolean") return fail('"replace" must be true or false.');
-      const r = stageScene(doc, a.brief as StageBrief, { replace: a.replace === true });
+      const r = stageScene(doc, a.brief as StageBrief, { replace: a.replace === true, lib: ctx.lib });
       if ("error" in r) return fail(r.error);
       return done(doc, r.doc, { ...r.report }, ["objects", "world", "shots"]);
     }
@@ -455,7 +461,7 @@ export function applySceneTool(name: SceneEditTool, doc: SceneDoc, a: Record<str
         if (p.spec !== undefined && !isObj(p.spec)) return fail(`pieces[${i}].spec must be an object of terrain / scatter / water / particles fields.`);
         if (p.props !== undefined && !isObj(p.props)) return fail(`pieces[${i}].props must be an object of object fields.`);
         if (p.id !== undefined && (typeof p.id !== "string" || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(p.id))) return fail(`pieces[${i}].id must start with a letter (letters, digits, - and _).`);
-        const r = addWorldPiece(d, p.kind, { id: p.id as string | undefined, name: typeof p.name === "string" ? p.name : undefined, at: p.at as [number, number] | undefined, stage, asset: typeof p.asset === "string" ? p.asset : undefined, seed: numOk(p.seed) ? p.seed : undefined, spec: p.spec as Record<string, unknown> | undefined, props: p.props as never });
+        const r = addWorldPiece(d, p.kind, { id: p.id as string | undefined, name: typeof p.name === "string" ? p.name : undefined, at: p.at as [number, number] | undefined, stage, asset: typeof p.asset === "string" ? p.asset : undefined, lib: ctx.lib, seed: numOk(p.seed) ? p.seed : undefined, spec: p.spec as Record<string, unknown> | undefined, props: p.props as never });
         if ("error" in r) return fail(`pieces[${i}]: ${r.error}`);
         d = r.doc; ids.push(...r.ids); notes.push(...r.notes);
       }
@@ -463,7 +469,28 @@ export function applySceneTool(name: SceneEditTool, doc: SceneDoc, a: Record<str
         if (a.wind !== null && !isObj(a.wind)) return fail('"wind" must be { strength?, speed?, direction? }, or null.');
         d = setSceneWind(d, a.wind === null ? null : a.wind as never);
       }
-      return done(doc, d, { added: ids, ...(notes.length ? { notes } : {}), ...(isObj(d.world) && d.world.wind ? { wind: d.world.wind } : {}) }, ["objects", "world", "library", "files"]);
+      return done(doc, d, { added: ids, ...(notes.length ? { notes } : {}), ...(isObj(d.world) && d.world.wind ? { wind: d.world.wind } : {}) }, ["objects", "world", "library", "files", "assets"]);
+    }
+    case "use_asset": {
+      // Scene Phase 6 (#361): an asset (built-in set or project library) or a building block, by id or name.
+      if (typeof a.asset !== "string" || !a.asset.trim()) return fail('Give "asset": an asset id (search_assets) or a saved character / location / rig by name.');
+      const info = findSceneAsset(a.asset, ctx.lib);
+      if (!info) {
+        const near = closeAssetIds(a.asset, ctx.lib);
+        return fail(`No asset "${a.asset}".${near.length ? ` Close: ${near.join(", ")}.` : ""} search_assets lists them.`);
+      }
+      if (a.at !== undefined && !(Array.isArray(a.at) && (a.at.length === 2 || a.at.length === 3) && a.at.every(numOk))) return fail('"at" must be [x, z] or [x, y, z].');
+      if (a.id !== undefined && (typeof a.id !== "string" || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(a.id) || a.id === SCENE_CAMERA)) return fail('"id" must start with a letter (letters, digits, - and _), not "camera".');
+      for (const k of ["size", "turn"] as const) if (a[k] !== undefined && !numOk(a[k])) return fail(`"${k}" must be a number.`);
+      if (a.clip !== undefined && (typeof a.clip !== "string" || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(a.clip))) return fail('"clip" must be a clip name (letters, digits, _ and -).');
+      const r = placeSceneAsset(doc, info, {
+        ...(typeof a.id === "string" ? { id: a.id } : {}), ...(typeof a.name === "string" ? { name: a.name } : {}), ...(a.at ? { at: a.at as [number, number] } : {}),
+        ...(numOk(a.size) ? { size: a.size } : {}), ...(numOk(a.turn) ? { turn: a.turn } : {}), ...(a.background === false ? { background: false } : {}),
+        ...(typeof a.clip === "string" ? { clipName: a.clip } : {}), ...(typeof a.prefix === "string" ? { prefix: a.prefix } : {}),
+      });
+      if ("error" in r) return fail(r.error);
+      const res = r as { ids: string[]; file?: string; clip?: string; notes: string[] };
+      return done(doc, r.doc, { asset: info.id, kind: info.kind, ...(res.ids.length ? { ids: res.ids } : {}), ...(res.file ? { file: res.file } : {}), ...(res.clip ? { clip: res.clip } : {}), ...(res.notes.length ? { notes: res.notes } : {}) }, ["objects", "assets", "animations", "world", "events"]);
     }
     case "set_scene_library": {
       // Scene Phase 5 (#354): the asset library — a starter-pack model, an imported file with its licence, or removing one.
@@ -618,7 +645,7 @@ export function sceneObjectsForAgent(doc: SceneDoc) {
  * P79: apply_scene_edits — run several edits in order on one scene, all or nothing: the first refused edit refuses the
  * batch (its index in the message) and nothing changes. The caller stores the result as ONE version in ONE undo step.
  */
-export function applySceneEdits(doc: SceneDoc, edits: unknown): { ok: true; doc: SceneDoc; results: Record<string, unknown>[]; warnings: string[] } | { ok: false; error: string } {
+export function applySceneEdits(doc: SceneDoc, edits: unknown, ctx: SceneToolContext = {}): { ok: true; doc: SceneDoc; results: Record<string, unknown>[]; warnings: string[] } | { ok: false; error: string } {
   if (!Array.isArray(edits) || !edits.length) return { ok: false, error: `"edits" must be a non-empty list of { tool, …that tool's arguments } (tools: ${SCENE_EDIT_TOOLS.join(", ")}).` };
   if (edits.length > MAX_SCENE_EDITS) return { ok: false, error: `At most ${MAX_SCENE_EDITS} edits per call (got ${edits.length}). Split the list.` };
   let d = doc;
@@ -627,7 +654,7 @@ export function applySceneEdits(doc: SceneDoc, edits: unknown): { ok: true; doc:
     const e = edits[i];
     const tool = isObj(e) ? e.tool : undefined;
     if (typeof tool !== "string" || !isSceneEditTool(tool)) return { ok: false, error: `edits[${i}]: "tool" must be one of ${SCENE_EDIT_TOOLS.join(", ")}. Nothing changed.` };
-    const r = applySceneTool(tool, d, e as Record<string, unknown>);
+    const r = applySceneTool(tool, d, e as Record<string, unknown>, ctx);
     if (!r.ok) return { ok: false, error: `edits[${i}] (${tool}): ${r.error} Nothing changed.` };
     d = r.doc;
     results.push({ index: i, tool, ...r.info });

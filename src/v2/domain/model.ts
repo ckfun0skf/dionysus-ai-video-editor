@@ -375,6 +375,12 @@ export interface Project {
   plugins?: Record<string, PluginLock>;
   /** P89b: named motion paths saved in the editor for reuse on other clips (optional within 3.1). */
   motionPaths?: SavedMotionPath[];
+  /**
+   * Scene Phase 6 (#361): the project's 3D asset library (optional within 3.1): models, characters, clips, textures
+   * and HDRIs (each one blob, carried once by project export) and building blocks (characters, locations, camera
+   * rigs) that scenes refer to by id. See domain/sceneAssets.ts.
+   */
+  sceneLibrary?: Record<string, import("./sceneAssets").ProjectSceneAsset>;
 }
 
 /** P89b: a motion path saved under a name (centre offsets, ticks from its start; see docs/v2/MOTION_PATH.md). */

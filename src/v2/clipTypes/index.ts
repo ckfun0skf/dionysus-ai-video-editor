@@ -61,3 +61,5 @@ export { DEFAULT_CLIP_STORY, kindForFile, kindForSlotType, mimeForFile, storyOf 
 export { PLACEHOLDER_STATE, isPlaceholder, placeholderAccepts, placeholderCaps, placeholderCore } from "./state";
 export { agentToolOwner, clipPropFits, clipToolFits, clipTypeAgentRules, clipTypeAgentTools, clipTypeDescribe } from "./agent";
 export { PLUGIN_HOST_RULES, PLUGIN_HOST_TOOL_NAMES, PLUGIN_HOST_TOOLS } from "./pluginAgentDefs";
+/** Scene Phase 6 (#361): Poly Haven on demand (search and 1K downloads), shared by the agent and the asset browser. */
+export { polyHavenDownload, polyHavenSearch, type PolyHavenHit } from "./scene/polyHaven";
