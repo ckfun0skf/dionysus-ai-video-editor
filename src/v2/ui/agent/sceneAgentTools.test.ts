@@ -13,8 +13,8 @@ import { agentStore, ALL_AGENT_TOOLS, registerAgentTools, type ToolResponse } fr
 import { runTimelineTool } from "./timelineTools";
 import { resetSceneAgentSession } from "../../clipTypes/scene/agent";
 
-const SCENE_TOOLS = ["create_scene_clip", "get_scene", "list_scene_objects", "add_scene_object", "set_scene_object", "remove_scene_object", "add_scene_event", "update_scene_event", "retime_scene_event", "remove_scene_event", "set_scene_world", "set_scene_light", "set_scene_script", "set_scene_animation", "set_scene_camera", "set_scene_shots", "apply_scene_edits", "stage_scene", "block_action", "set_mood", "apply_scene_preset", "build_world", "list_scene_library", "set_scene_library", "search_assets", "use_asset", "save_asset", "list_scene_presets", "check_scene", "review_scene", "draft_scene_from_shot"];
-const READ_ONLY = new Set(["get_scene", "list_scene_objects", "list_scene_library", "search_assets", "list_scene_presets", "check_scene", "review_scene"]);
+const SCENE_TOOLS = ["create_scene_clip", "get_scene", "list_scene_objects", "add_scene_object", "set_scene_object", "remove_scene_object", "add_scene_event", "update_scene_event", "retime_scene_event", "remove_scene_event", "set_scene_world", "set_scene_light", "set_scene_script", "set_scene_animation", "set_scene_camera", "set_scene_shots", "apply_scene_edits", "list_scene_templates", "use_template", "stage_scene", "block_action", "set_mood", "apply_scene_preset", "build_world", "list_scene_library", "set_scene_library", "search_assets", "use_asset", "save_asset", "list_scene_presets", "check_scene", "review_scene", "draft_scene_from_shot"];
+const READ_ONLY = new Set(["get_scene", "list_scene_objects", "list_scene_templates", "list_scene_library", "search_assets", "list_scene_presets", "check_scene", "review_scene"]);
 
 const readBlob = (b: Blob) => new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsText(b); });
 const memBlobs = (): BlobStore & { m: Map<string, Blob> } => {
@@ -108,10 +108,22 @@ describe("P78 scene agent tools through WebMCP", () => {
       { at: 0, obj: "bot", call: "play", args: { clip: "Spin" } },
       { at: 1, obj: "camera", call: "fov", args: { value: 40 }, dur: 1 },
     ]);
-    const listed = await call("list_scene_objects", { clipId });
+    // Scene Phase 7: full: true gives the Phase 6 listing and scene; the default is compact (below).
+    const listed = await call("list_scene_objects", { clipId, full: true });
     expect(listed.json.objects.map((o: { id: string }) => o.id)).toEqual(["floor", "ball", "bot"]);
     expect(listed.json.objects[2].calls.map((c: { call: string }) => c.call)).toEqual(expect.arrayContaining(["play", "stop"]));
-    const got = await call("get_scene", { clipId });
+    const brief = await call("list_scene_objects", { clipId });
+    expect(brief.json.objects.map((o: string) => o.split(":")[0].split(" ")[0])).toEqual(["floor", "ball", "bot"]);
+    expect(brief.json.functions).toEqual({ ball: ["pop"] });
+    expect(brief.json.events).toContain("#0 0.5s+1.5 ball.moveTo position=[2,0.3,0] ~outBack");
+    expect(brief.text.length).toBeLessThan(listed.text.length / 3);
+    const one = await call("list_scene_objects", { clipId, detail: "ball" });
+    expect(one.json.object).toMatchObject({ id: "ball", shape: "sphere" });
+    expect(one.json.calls.find((c: { call: string }) => c.call === "pop")).toMatchObject({ own: true, args: { k: expect.stringContaining("number") } });
+    const compactGet = await call("get_scene", { clipId });
+    expect(compactGet.json).toMatchObject({ clipId, version: "v1 of 1", problems: "none" });
+    expect(compactGet.json.files).toBe("bot.glb");
+    const got = await call("get_scene", { clipId, full: true });
     // P79: one agent session, so all the edits updated the clip's first version (no version per call).
     expect(got.json).toMatchObject({ clipId, version: { number: 1, of: 1 }, clipSec: { start: 4, length: 3 }, problems: [] });
     expect(got.json.scene.files["bot.glb"]).toMatch(/^<data:model\/gltf-binary/);

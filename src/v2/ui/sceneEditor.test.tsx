@@ -464,4 +464,44 @@ describe("P82 scene editor: Script objects", () => {
     expect([...t.el.querySelectorAll<HTMLElement>('[data-testid="scene-asset-grid"] [data-asset]')].map((c) => c.dataset.asset)).toEqual(["my/square"]);
     t.done();
   });
+  it("Scene Phase 7: Template starts the scene from a template with overrides (asked first, one undo step) and saves it as a project template", async () => {
+    const t = await open({ time: S });
+    const scene = () => t.click([...t.el.querySelectorAll<HTMLElement>(".v2-sed-tname")].find((b) => b.textContent === "Scene")!);
+    await scene();
+    const box = t.q('[data-testid="scene-templates"]');
+    expect([...box.querySelectorAll("option")].slice(0, 6).map((o) => o.textContent)).toEqual(["Village street at dusk", "Forest clearing", "Tavern interior", "Rooftop at night", "Beach at golden hour", "Classroom"]);
+    await t.choose(t.q<HTMLSelectElement>('[data-testid="scene-template-pick"]'), "tavern-interior");
+    expect(t.q('[data-testid="scene-template-about"]').textContent).toMatch(/Roles: keeper, patron/);
+    await t.typeIn(box.querySelector<HTMLInputElement>('input[aria-label="Characters"]')!, "Mara, Tom");
+    await t.choose(box.querySelector<HTMLSelectElement>('select[aria-label="Palette"]')!, "cool");
+    await t.click(t.q('[data-testid="scene-template-start"]'));
+    // The sample scene has objects: replacing it is asked first.
+    await t.click(t.button(/^Replace$/));
+    const w = t.work();
+    expect(w.name).toBe("Tavern interior");
+    expect(w.objects.filter((o) => o.character).map((o) => o.id)).toEqual(["mara", "tom"]);
+    expect(w.world?.post).toMatchObject({ gain: [0.94, 1, 1.06] });
+    expect(w.objects.some((o) => o.id === "ball")).toBe(false);
+    await t.undo();
+    expect(t.work().objects.some((o) => o.id === "ball")).toBe(true);
+    // Save the scene as a template: one project undo step; it is offered next time.
+    await scene();
+    await t.click(t.q('[data-testid="scene-template-save"]'));
+    await t.typeIn(t.q<HTMLInputElement>('input[aria-label="Template name"]'), "Sample room");
+    await t.click([...t.q('[data-testid="scene-templates"]').querySelectorAll("button")].find((b) => b.textContent === "Save")!);
+    const lib = t.e.getState().project.sceneLibrary!;
+    expect(Object.values(lib)).toEqual([expect.objectContaining({ id: "my/sample-room", title: "Sample room", kind: "template" })]);
+    expect(Object.values(lib)[0].block?.scene?.objects.map((o) => o.id)).toEqual(["floor", "ball", "cube", "sign"]);
+    expect([...t.q('[data-testid="scene-templates"]').querySelectorAll("option")].map((o) => o.textContent)).toContain("Sample room (this project)");
+    t.done();
+  });
+  it("Scene Phase 7: on the phone the scene toolbar has a Template tool that opens the section in a sheet", async () => {
+    const t = await open({ mobile: true });
+    await t.click(t.button(/^Template$/));
+    expect(t.q('[data-testid="scene-templates"]')).toBeTruthy();
+    await t.click(t.q('[data-testid="scene-template-start"]'));
+    await t.click(t.button(/^Replace$/));
+    expect(t.work().name).toBe("Village street at dusk");
+    t.done();
+  });
 });

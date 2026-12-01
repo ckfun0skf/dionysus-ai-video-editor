@@ -255,6 +255,8 @@ const TOD: Record<TimeOfDay, { elevation: number; azimuth: number; sun: string; 
   dusk: { elevation: 1.5, azimuth: 255, sun: "#ff7a4a", sunI: 0.9, fill: "#6a70c8", fillI: 0.5, ground: "#2a2030", bg: "#5a5478", exposure: 0.75 },
   night: { elevation: -8, azimuth: 260, sun: "#8aa0ff", sunI: 0.6, fill: "#303a60", fillI: 0.35, ground: "#0c0f18", bg: "#121726", exposure: 0.95 },
 };
+/** Scene Phase 7 (#362): the light of each time of day (templates light interiors through it). */
+export const TIME_OF_DAY_LIGHT: Readonly<Record<TimeOfDay, { elevation: number; azimuth: number; sun: string; sunI: number; fill: string; fillI: number; ground: string; bg: string; exposure: number }>> = TOD;
 export const SCENE_PALETTES = ["neutral", "warm", "cool", "teal-orange", "pastel", "desaturated", "vivid"] as const;
 export type ScenePalette = (typeof SCENE_PALETTES)[number];
 const PALETTE_GRADE: Record<ScenePalette, Record<string, unknown>> = {
