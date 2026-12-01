@@ -7,8 +7,8 @@ Measured by `npm run bench:scene-tokens` (src/v2/clipTypes/scene/tokenBenchmark.
 | Flow | Calls | Chars in | Chars out | Chars total | Images |
 |---|---:|---:|---:|---:|---:|
 | Phase 5/6 flow, Phase 6 results | 28 | 3,939 | 186,859 | 190,798 | 2 |
-| Phase 5/6 flow, Phase 7 results | 28 | 3,939 | 35,346 | 39,285 | 2 |
-| Template flow (Phase 7) | 2 | 372 | 1,928 | 2,300 | 1 |
+| Phase 5/6 flow, Phase 7 results | 28 | 3,939 | 36,169 | 40,108 | 2 |
+| Template flow (Phase 7) | 2 | 372 | 1,557 | 1,929 | 1 |
 
 Template flow vs the Phase 5/6 flow: 28 → 2 calls, result characters −99 %, all characters −99 %, images 2 → 1. The same Phase 5/6 calls with Phase 7 results (compact reads, diff-only edit results): result characters −81 %.
 
@@ -53,28 +53,28 @@ Template flow vs the Phase 5/6 flow: 28 → 2 calls, result characters −99 %, 
 | 2 | search_assets | 20 | 630 | |
 | 3 | search_assets | 34 | 2483 | |
 | 4 | create_scene_clip | 37 | 228 | |
-| 5 | stage_scene | 1257 | 923 | |
+| 5 | stage_scene | 1257 | 975 | |
 | 6 | list_scene_objects | 26 | 2297 | |
-| 7 | set_mood | 62 | 471 | |
-| 8 | block_action | 190 | 658 | |
+| 7 | set_mood | 62 | 523 | |
+| 8 | block_action | 190 | 710 | |
 | 9 | check_scene | 26 | 2752 | |
 | 10 | get_scene | 26 | 2603 | |
-| 11 | block_action | 133 | 213 | |
-| 12 | block_action | 124 | 216 | |
+| 11 | block_action | 133 | 265 | |
+| 12 | block_action | 124 | 268 | |
 | 13 | check_scene | 26 | 1014 | |
-| 14 | block_action | 120 | 213 | |
+| 14 | block_action | 120 | 265 | |
 | 15 | check_scene | 26 | 759 | |
-| 16 | block_action | 134 | 213 | |
+| 16 | block_action | 134 | 265 | |
 | 17 | check_scene | 26 | 135 | |
-| 18 | build_world | 526 | 498 | |
-| 19 | apply_scene_edits | 539 | 1475 | |
+| 18 | build_world | 526 | 550 | |
+| 19 | apply_scene_edits | 539 | 1568 | |
 | 20 | review_scene | 26 | 1044 | 1 |
 | 21 | get_scene | 26 | 3413 | |
 | 22 | list_scene_objects | 26 | 3660 | |
-| 23 | update_scene_event | 66 | 158 | |
-| 24 | set_mood | 61 | 1286 | |
-| 25 | block_action | 81 | 278 | |
-| 26 | apply_scene_edits | 237 | 479 | |
+| 23 | update_scene_event | 66 | 210 | |
+| 24 | set_mood | 61 | 1338 | |
+| 25 | block_action | 81 | 330 | |
+| 26 | apply_scene_edits | 237 | 637 | |
 | 27 | review_scene | 26 | 1044 | 1 |
 | 28 | get_scene | 26 | 4554 | |
 
@@ -82,5 +82,5 @@ Template flow vs the Phase 5/6 flow: 28 → 2 calls, result characters −99 %, 
 
 | # | Tool | In | Out | Image |
 |---:|---|---:|---:|---:|
-| 1 | use_template | 345 | 1033 | |
+| 1 | use_template | 345 | 662 | |
 | 2 | review_scene | 27 | 895 | 1 |

@@ -49,7 +49,7 @@ describe("Scene Phase 7 template tools", () => {
     const r = await run(a, "use_template", { template: "forest-clearing", characters: ["Rin"], timeOfDay: "golden", blocking: "Rin walks to the campfire and waves." });
     expect(r.ok, r.text).toBe(true);
     expect(r.json.roles).toEqual(["ranger: rin (character-ranger)"]);
-    expect(r.json.shots).toBe("0s camera → 4.5s medium → 7.5s close");
+    expect(r.json.shots).toBe("0s camera → 4.5s medium → 7.5s fireside");
     expect(r.json.beats[0]).toMatch(/^0\.5s rin walk/);
     expect(r.text.length).toBeLessThan(1500);
     const doc = await sceneOfClip(e.getState().project, a, r.json.clipId);

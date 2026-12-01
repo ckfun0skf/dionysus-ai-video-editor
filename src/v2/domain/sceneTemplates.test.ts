@@ -67,7 +67,7 @@ describe("template overrides", () => {
     expect(d.objects.find((o) => o.id === "fireflies")?.opacity).toBe(0);
     expect(d.events!.find((e) => e.obj === "fireflies" && e.call === "opacity")).toMatchObject({ args: { value: 1 } });
     // The template's tuning (exposure) applies to the change too.
-    expect(d.events!.find((e) => e.obj === "post" && e.call === "exposure")?.args?.value).toBeCloseTo(0.95 + 0.12, 5);
+    expect(d.events!.find((e) => e.obj === "post" && e.call === "exposure")?.args?.value).toBeCloseTo(0.95 + 0.2, 5);
     // Cuts scale with the length.
     expect(sceneShots(d).map((s) => s.at)).toEqual([0, 9.28, 15]);
   });

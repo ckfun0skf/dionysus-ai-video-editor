@@ -597,8 +597,8 @@ characters in roles, cameras with shots — built from the Phase 6 built-in CC0 
 | Template | What is in it | Roles | Cameras |
 |---|---|---|---|
 | `village-street` — Village street at dusk | cobbled street, timber house, cottage, tall house, tavern, lantern post (glow + light), bench, oaks, pine forest, grass, flowers, stream, fireflies, dusk sky | `hero` (walks the street), `elder` (on the bench, watching) | wide, `orbit` (full shot of the hero), `close` (close-up, 50 mm) |
-| `forest-clearing` — Forest clearing | campfire with embers and light, fallen log, tent, rocks, stump, mushrooms, bushes, oaks, tall-pine ring, grass, yellow flowers, dust motes | `ranger`, `friend` (on the log) | wide, `medium`, `close` |
-| `tavern-interior` — Tavern interior | plank floor, walls and beams, bar with shelf and barrels, hearth with fire and sparks, two tables with stools, hanging lanterns, night windows | `keeper` (behind the bar), `patron` (on a stool) | wide, `medium`, `close` |
+| `forest-clearing` — Forest clearing | campfire with embers and light, fallen log, tent, rocks, stump, mushrooms, bushes, oaks, tall-pine ring, grass, yellow flowers, dust motes | `ranger`, `friend` (on the log) | wide, `medium`, `fireside` (across the campfire) |
+| `tavern-interior` — Tavern interior | plank floor, walls and beams, bar with shelf and barrels, hearth with fire and sparks, two tables with stools, hanging lanterns, night windows | `keeper` (behind the bar), `patron` (on a stool) | wide, `medium` (at the table), `close` |
 | `rooftop-night` — Rooftop at night | slate roof with parapet, chimney, water tank, antenna, lamp, a moonlit town of rooftops below in fog | `watcher` (at the parapet), `visitor` | wide, `over` (over the shoulder), `close` |
 | `beach-golden` — Beach at golden hour | sand terrain, the sea (a wide pond with waves), driftwood, rocks, crooked trees, dune grass, signpost, sunset sky | `walker` (along the shore), `sitter` (on the driftwood) | wide, `full`, `close` |
 | `classroom` — Classroom | blackboard, teacher's desk, two rows of desks and stools, shelf, plant, daylight windows, ceiling lights | `teacher`, `student` (at a desk) | wide, `medium`, `close` |
@@ -653,10 +653,13 @@ project library (one project undo step).
 **Token benchmark** (`npm run bench:scene-tokens`, `src/v2/clipTypes/scene/tokenBenchmark.test.ts`): the benchmark shot
 built from its brief through the agent tools, counting calls, characters in and out and images requested
 ([report](benchmark/phase7-tokens.md)). The Phase 5/6 flow takes 28 calls, 186,859 result characters and 2 contact
-sheets; the same calls with Phase 7 results 35,346 characters (−81 %); the template flow 2 calls (`use_template` with
-the brief's characters, the light fading to night and the blocking, then `review_scene`), 1,928 result characters
+sheets; the same calls with Phase 7 results 36,169 characters (−81 %); the template flow 2 calls (`use_template` with
+the brief's characters, the light fading to night and the blocking, then `review_scene`), 1,557 result characters
 (−99 %) and 1 contact sheet. Renders: [before](benchmark/phase7-before.jpg) (the Phase 6 shot) and
-[after](benchmark/phase7-after.jpg) (from the template).
+[after](benchmark/phase7-after.jpg) (from the template). Each built-in template as `review_scene` draws it, one frame per
+shot: [village street](benchmark/phase7-template-village-street.jpg), [forest clearing](benchmark/phase7-template-forest-clearing.jpg),
+[tavern interior](benchmark/phase7-template-tavern-interior.jpg), [rooftop at night](benchmark/phase7-template-rooftop-night.jpg),
+[beach at golden hour](benchmark/phase7-template-beach-golden.jpg), [classroom](benchmark/phase7-template-classroom.jpg).
 
 ## Validation
 

@@ -58,7 +58,7 @@ export interface TemplateRole {
   asset: string;
   at: [number, number]; turn?: number;
   /** Sits on this object from 0 s. */
-  seat?: string; facing?: string;
+  seat?: string; facing?: string | number;
   /** Looks at this role (by role id) from 0.8 s. */
   watch?: string;
 }
@@ -140,20 +140,20 @@ export const SCENE_TEMPLATES: readonly SceneTemplateSpec[] = [
   {
     id: "village-street", title: "Village street at dusk", tags: ["village", "street", "town", "dusk", "exterior", "lantern", "fireflies"],
     description: "A cobbled street in front of timber houses and a tavern, a lantern post, a bench, oaks, a pine forest behind, swaying grass and flowers, a stream in front and fireflies. Roles: a walker on the street (left) and someone on the bench. Cameras: a wide establishing shot, a full shot of the walker to orbit, a close-up.",
-    durationSec: 14, stage: { width: 14, depth: 8 }, look: "dusk-village", timeOfDay: "dusk", post: "cinematic", exposure: 0.12,
+    durationSec: 14, stage: { width: 14, depth: 8 }, look: "dusk-village", timeOfDay: "dusk", post: "cinematic", exposure: 0.2, fill: 1.5,
     set: [
       { id: "street", kind: "street", at: [0, 0.6] },
       { id: "house", asset: "house-timber", at: [1.2, -5.2], size: 7.9 },
       { id: "house2", asset: "house-cottage", at: [-6.2, -5.6], size: 6.6, turn: 10 },
       { id: "tavern", asset: "tavern", at: [12.8, -6.6], size: 9, turn: -18 },
       { id: "house3", asset: "house-tall", at: [-12.5, -6.2], turn: 14 },
-      { id: "lantern", asset: "lantern-post", at: [3.1, -1.4], size: 2.2 },
+      { id: "lantern", asset: "lantern-post", at: [3.1, 2.35], size: 2.2 },
       { id: "tree", asset: "oak-tree", at: [5.4, -2.6], size: 5.2 },
       { id: "tree2", asset: "tree-tall-round", at: [-10.2, -0.9], size: 6.2 },
       { id: "bench", asset: "bench", at: [-2.4, -1.5], size: 1.6 },
     ],
-    objects: [glow("lantern-light", [3.1, 2.29, -1.4], "#ffb060", 0.07, 1.2)],
-    lights: [point("lantern-glow", [3.1, 2.1, -1.1], "#ffb060", 1.2)],
+    objects: [glow("lantern-light", [3.1, 2.29, 2.35], "#ffb060", 0.07, 1.2), glow("porch-lamp", [-0.4, 2.7, -1.85], "#ffb060", 0.09, 1.4)],
+    lights: [point("lantern-glow", [3.1, 2.1, 2.05], "#ffb060", 1.4), point("porch-glow", [-0.4, 2.4, -1.4], "#ffb060", 1.1)],
     world: [
       { kind: "terrain", spec: { noise: { scale: 9, seed: 4 } } },
       { kind: "forest", seed: 7, asset: "tree-pine-town", props: { size: 6.5 }, spec: { exclude: [{ at: [0, 4], size: [22.4, 19.2] }, { at: [0.5, 17], size: [16, 14] }] } },
@@ -204,19 +204,19 @@ export const SCENE_TEMPLATES: readonly SceneTemplateSpec[] = [
     wind: { strength: 0.8, speed: 0.8, direction: 40 }, sky: "sky-day",
     roles: [
       { id: "ranger", name: "Ranger", asset: "character-ranger", at: [-4.6, 1.4], turn: 90 },
-      { id: "friend", name: "Friend", asset: "character-woman", at: [-1.6, -0.5], seat: "log", facing: "campfire", watch: "ranger" },
+      { id: "friend", name: "Friend", asset: "character-woman", at: [-1.6, -0.5], turn: 90, seat: "log", facing: 90, watch: "ranger" },
     ],
     cameras: [
       { id: SCENE_CAMERA, name: "Wide", cut: 0, pose: { position: [0, 3.2, 12], lookAt: [0, 1, -1.5], fov: 40 } },
       { id: "medium", name: "Medium", cut: 0.45, frame: { subject: "ranger", shot: "medium", angle: "three-quarter-right", fallback: "campfire" } },
-      { id: "close", name: "Close-up", cut: 0.75, frame: { subject: "friend", shot: "closeup", angle: "three-quarter-left", focalLength: 50, fallback: "log" } },
+      { id: "fireside", name: "By the fire", cut: 0.75, pose: { position: [2.4, 1.15, 1.5], lookAt: [-1.3, 0.75, -0.9], fov: 38 } },
     ],
     nightOnly: ["embers"],
   },
   {
     id: "tavern-interior", title: "Tavern interior", tags: ["tavern", "inn", "pub", "interior", "indoors", "room", "night", "fireplace"],
-    description: "A lamp-lit tavern room: plank floor, timber walls and beams, a bar counter with shelves and barrels behind it, a stone hearth with a fire, two tables with stools and hanging lanterns; night in the windows. Roles: a keeper behind the bar and a patron on a stool. Cameras: wide, a medium shot of the patron, a close-up of the keeper.",
-    durationSec: 10, stage: { width: 10, depth: 8 }, look: "interior-lamp", timeOfDay: "night", interior: true, post: "cinematic", palette: "warm", exposure: 0.15,
+    description: "A lamp-lit tavern room: plank floor, timber walls and beams, a bar counter with shelves and barrels behind it, a stone hearth with a fire, two tables with stools and hanging lanterns; night outside. Roles: a keeper behind the bar and a patron on a stool. Cameras: wide, a medium shot of the patron, a close-up of the keeper.",
+    durationSec: 10, stage: { width: 10, depth: 8 }, look: "interior-lamp", timeOfDay: "night", interior: true, post: "cinematic", exposure: 0.25, fill: 1.6,
     set: [
       { id: "shelf", kind: "shelf", at: [2.2, -4.6], size: 1.4 },
       { id: "barrel", kind: "barrel", at: [4.3, -4.2] },
@@ -239,29 +239,29 @@ export const SCENE_TEMPLATES: readonly SceneTemplateSpec[] = [
       box("beam", [10, 0.25, 0.3], [0, 3.3, -3.6], "#4a3020"),
       box("beam2", [10, 0.25, 0.3], [0, 3.3, -0.6], "#4a3020"),
       box("door", [1.2, 2.2, 0.08], [-0.6, 1.1, -4.86], "#4a3020"),
-      box("window", [1.1, 1.1, 0.05], [-2.9, 1.9, -4.87], "#26324f", { material: { type: "toon", steps: 3, emissive: "#3a4a78", emissiveIntensity: 0.6 } }),
-      box("window2", [0.05, 1.1, 1.1], [4.87, 1.9, 0.6], "#26324f", { material: { type: "toon", steps: 3, emissive: "#3a4a78", emissiveIntensity: 0.6 } }),
+      box("pane", [1.1, 1.1, 0.05], [-2.9, 1.9, -4.87], "#26324f", { material: { type: "toon", steps: 3, emissive: "#3a4a78", emissiveIntensity: 0.6 } }),
+      box("pane2", [0.05, 1.1, 1.1], [4.87, 1.9, 0.6], "#26324f", { material: { type: "toon", steps: 3, emissive: "#3a4a78", emissiveIntensity: 0.6 } }),
       box("hearth", [0.4, 1.6, 2.2], [-4.72, 0.8, -1.9], "#8a8478"),
       box("bar", [4, 1.1, 0.7], [2.2, 0.55, -3.2], "#7a5236"),
       glow("lantern", [-1.6, 2.4, -0.6], "#ffc070", 0.14, 1.6),
       glow("lantern2", [1.4, 2.4, 1], "#ffc070", 0.14, 1.6),
     ],
-    lights: [point("lamp2", [1.4, 2.2, 1], "#ffb060", 1.6), point("hearth-glow", [-3.5, 0.8, -1.9], "#ff8030", 2)],
+    lights: [point("lamp2", [1.4, 2.2, 1], "#ffb060", 1.4), point("bar-lamp", [2.2, 2.4, -2.6], "#ffc890", 1.3), point("hearth-glow", [-3.4, 0.8, -1.9], "#ff8030", 1.1)],
     world: [{ kind: "embers", id: "sparks", at: [-4.05, 0.2, -1.9], spec: { count: 40, area: [0.6, 1.4, 0.6] } }],
     roles: [
       { id: "keeper", name: "Keeper", asset: "character-man", at: [2.2, -3.95], turn: 0 },
-      { id: "patron", name: "Patron", asset: "character-woman", at: [-0.7, 0], seat: "stool2", facing: "table", watch: "keeper" },
+      { id: "patron", name: "Patron", asset: "character-woman", at: [-0.7, 0], turn: -90, seat: "stool2", facing: -90, watch: "keeper" },
     ],
     cameras: [
       { id: SCENE_CAMERA, name: "Wide", cut: 0, pose: { position: [0, 2.7, 7], lookAt: [0, 1.2, -2], fov: 50 } },
-      { id: "medium", name: "Medium", cut: 0.4, frame: { subject: "patron", shot: "medium", angle: "three-quarter-left", fallback: "table" } },
+      { id: "medium", name: "At the table", cut: 0.4, pose: { position: [-2.7, 1.3, 0.5], lookAt: [-0.7, 0.85, -0.6], fov: 40 } },
       { id: "close", name: "Close-up", cut: 0.72, frame: { subject: "keeper", shot: "closeup", focalLength: 50, fallback: "bar" } },
     ],
   },
   {
     id: "rooftop-night", title: "Rooftop at night", tags: ["rooftop", "roof", "city", "night", "moon", "exterior", "skyline"],
     description: "A flat slate rooftop with a low parapet, a chimney, a water tank and a lamp, high above a moonlit town of rooftops fading into fog. Roles: one looking out over the town and one walking up. Cameras: wide, a shot over the first one's shoulder, a close-up of the second.",
-    durationSec: 10, stage: { width: 10, depth: 7 }, look: "moonlit", timeOfDay: "night", interior: true, post: "cinematic", palette: "cool", exposure: 0.2, fill: 1.6,
+    durationSec: 10, stage: { width: 10, depth: 7 }, look: "moonlit", timeOfDay: "night", interior: true, post: "cinematic", palette: "cool", exposure: 1.15, fill: 3,
     set: [
       { id: "lamp", kind: "lamp", at: [1.8, -3.8] },
       { id: "town", asset: "house-tall", at: [-9, -7, -13], size: 12.4, turn: 15 },
@@ -281,7 +281,7 @@ export const SCENE_TEMPLATES: readonly SceneTemplateSpec[] = [
       { id: "tank", shape: "cylinder", size: [0.7, 1.6], position: [3.6, 0.8, -3.2], color: "#5e5650", material: toon(false) },
       { id: "antenna", shape: "cylinder", size: [0.03, 2.4], position: [4.3, 1.2, -1], color: "#2c2a30", material: toon(false) },
     ],
-    lights: [point("town-glow", [0, -2, -11], "#ffb060", 1.2)],
+    lights: [point("town-glow", [0, -2, -11], "#ffb060", 1.6), point("roof-lamp", [0.6, 2.2, -2.4], "#ffcf90", 1.2)],
     roles: [
       { id: "watcher", name: "Watcher", asset: "character-woman", at: [-1.2, -3.7], turn: 180 },
       { id: "visitor", name: "Visitor", asset: "character-man", at: [3.4, 0.6], turn: -90 },
@@ -301,14 +301,14 @@ export const SCENE_TEMPLATES: readonly SceneTemplateSpec[] = [
       { id: "rock", asset: "rock-wide", at: [-5.2, -4.2], size: 3 },
       { id: "boulder", asset: "boulder-grey", at: [5.6, -5.4], size: 2.6, turn: 40 },
       { id: "rock2", asset: "rock-small", at: [2.6, -2.4], size: 0.6 },
-      { id: "tree", asset: "tree-crooked", at: [6.6, -1.4], size: 6 },
+      { id: "tree", asset: "tree-fat", at: [6.6, -1.4], size: 4.5 },
       { id: "tree2", asset: "tree-round", at: [-7.8, -0.8], size: 5 },
       { id: "sign", asset: "signpost", at: [-3.5, 1.3], size: 1.4, turn: 20 },
     ],
     world: [
-      { kind: "terrain", spec: { height: 0.6, noise: { scale: 12, seed: 9 }, layers: [{ color: "#e2c48c" }, { color: "#cdb07a", slope: [10, 90] }] } },
-      { kind: "pond", id: "sea", at: [0, 0.02, -15], spec: { size: [90, 20], round: false, color: "#3a9ab0", deep: "#1f5f7c", waves: 0.7, depth: 1.2 } },
-      { kind: "grass", id: "dune-grass", seed: 4, asset: "grass-tuft", props: { size: 0.5 }, spec: { count: 900 } },
+      { kind: "terrain", spec: { height: 0.5, rim: 0, noise: { scale: 12, seed: 9 }, layers: [{ color: "#e2c48c" }, { color: "#cdb07a", slope: [10, 90] }] } },
+      { kind: "pond", id: "sea", at: [0, 0.02, -20], spec: { size: [140, 28], round: false, color: "#3a9ab0", deep: "#1f5f7c", waves: 0.7, depth: 1.2 } },
+      { kind: "grass", id: "dune-grass", seed: 4, asset: "grass-tuft", props: { size: 0.4 }, spec: { count: 260 } },
       { kind: "rocks", seed: 8, asset: "rock-small", props: { size: 0.4 }, spec: { count: 40 } },
     ],
     wind: { strength: 1.4, speed: 1.2, direction: 10 }, sky: "sky-sunset",
@@ -319,12 +319,12 @@ export const SCENE_TEMPLATES: readonly SceneTemplateSpec[] = [
     cameras: [
       { id: SCENE_CAMERA, name: "Wide", cut: 0, pose: { position: [0, 2.3, 11], lookAt: [0, 1.3, -6], fov: 42 } },
       { id: "full", name: "Full", cut: 0.45, frame: { subject: "walker", shot: "full", angle: "three-quarter-left", fallback: "driftwood" } },
-      { id: "close", name: "Close-up", cut: 0.75, frame: { subject: "sitter", shot: "closeup", angle: "three-quarter-right", focalLength: 50, fallback: "driftwood" } },
+      { id: "close", name: "On the driftwood", cut: 0.75, pose: { position: [-0.4, 1.05, 1.4], lookAt: [-1.6, 0.85, -1.2], fov: 34 } },
     ],
   },
   {
     id: "classroom", title: "Classroom", tags: ["classroom", "school", "class", "lesson", "interior", "indoors", "room", "day"],
-    description: "A bright classroom in the morning: a blackboard on the back wall, the teacher's desk, two rows of desks and chairs facing it, a shelf, a potted plant, daylight from the windows. Roles: a teacher at the front and a student at a desk. Cameras: wide from the back, a medium shot of the teacher, a close-up of the student.",
+    description: "A bright classroom in the morning: a blackboard on the back wall, the teacher's desk, two rows of desks and chairs facing it, a shelf, a potted plant, daylight through the glass. Roles: a teacher at the front and a student at a desk. Cameras: wide from the back, a medium shot of the teacher, a close-up of the student.",
     durationSec: 10, stage: { width: 9, depth: 8 }, look: "overcast", timeOfDay: "morning", interior: true, post: "soft", palette: "neutral", exposure: 0.1,
     set: [
       { id: "desk", kind: "table", at: [1.8, -3.3] },
@@ -351,19 +351,19 @@ export const SCENE_TEMPLATES: readonly SceneTemplateSpec[] = [
       box("wall-left", [0.2, 3.4, 8], [-4.5, 1.7, -1], "#e0d4b8"),
       box("wall-right", [0.2, 3.4, 8], [4.5, 1.7, -1], "#e0d4b8"),
       box("blackboard", [3.4, 1.2, 0.05], [-0.6, 1.6, -4.87], "#2f4a3a"),
-      box("window", [0.05, 1.4, 1.4], [-4.38, 1.8, -3], "#cfe6ff", { material: { type: "toon", steps: 3, emissive: "#cfe6ff", emissiveIntensity: 0.7 } }),
-      box("window2", [0.05, 1.4, 1.4], [-4.38, 1.8, 0.2], "#cfe6ff", { material: { type: "toon", steps: 3, emissive: "#cfe6ff", emissiveIntensity: 0.7 } }),
+      box("pane", [0.05, 1.4, 1.4], [-4.38, 1.8, -3], "#cfe6ff", { material: { type: "toon", steps: 3, emissive: "#cfe6ff", emissiveIntensity: 0.7 } }),
+      box("pane2", [0.05, 1.4, 1.4], [-4.38, 1.8, 0.2], "#cfe6ff", { material: { type: "toon", steps: 3, emissive: "#cfe6ff", emissiveIntensity: 0.7 } }),
       box("door", [0.06, 2.1, 1], [4.38, 1.05, -3.2], "#7a5236"),
     ],
     lights: [point("lamp", [-1, 3, -1.5], "#fff4e0", 1.2), point("lamp2", [1.5, 3, 1], "#fff4e0", 1)],
     roles: [
       { id: "teacher", name: "Teacher", asset: "character-man", at: [-0.4, -3.9], turn: 0 },
-      { id: "student", name: "Student", asset: "character-woman", at: [0, -0.1], seat: "chair-b", facing: "blackboard", watch: "teacher" },
+      { id: "student", name: "Student", asset: "character-woman", at: [0, -0.1], turn: 180, seat: "chair-b", facing: 180, watch: "teacher" },
     ],
     cameras: [
       { id: SCENE_CAMERA, name: "Wide", cut: 0, pose: { position: [0, 2.6, 6.2], lookAt: [0, 1.2, -2.5], fov: 52 } },
       { id: "medium", name: "Medium", cut: 0.4, frame: { subject: "teacher", shot: "medium", fallback: "blackboard" } },
-      { id: "close", name: "Close-up", cut: 0.72, frame: { subject: "student", shot: "closeup", angle: "front", focalLength: 50, fallback: "table-b" } },
+      { id: "close", name: "The student", cut: 0.72, pose: { position: [0.9, 1.3, -2.3], lookAt: [0, 0.95, -0.5], fov: 36 } },
     ],
   },
 ];
@@ -490,7 +490,7 @@ function compileSpec(t: SceneTemplateSpec, o: TemplateOverrides, lib: SceneLibra
   for (const role of t.roles) {
     const id = subjects.get(role.id);
     if (!id || !role.seat) continue;
-    d = { ...d, events: [...eventsOf(d), { at: 0, obj: id, call: "sit", args: { seat: role.seat, ...(role.facing ? { facing: role.facing } : {}) }, dur: 0.8 }] };
+    d = { ...d, events: [...eventsOf(d), { at: 0, obj: id, call: "sit", args: { seat: role.seat, ...(role.facing !== undefined ? { facing: role.facing } : {}) }, dur: 0.8 }] };
     const o2 = objectsOf(d).find((x) => x.id === id);
     if (o2 && typeof o2.model === "string" && sceneAssetRefs(d)[o2.model]?.startsWith("character-")) {
       const a = findSceneAsset("anim-sit", lib);

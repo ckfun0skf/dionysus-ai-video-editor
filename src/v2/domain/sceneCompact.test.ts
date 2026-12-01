@@ -19,7 +19,7 @@ describe("compact reads", () => {
     expect(b.objects).toContain('hero "Hero": character character-woman at [-5, 0, 0.6] h 1.68 turn 90°');
     expect(b.objects.find((l) => l.startsWith("grass"))).toBe("grass: scatter grass-tall ×5000 size 0.5");
     expect(b.objects.find((l) => l.startsWith("fireflies"))).toBe("fireflies: particles fireflies at [0, 0.3, 0.5] opacity 0");
-    expect(b.lights.find((l) => l.startsWith("lantern-glow"))).toBe("lantern-glow: point #ffb060 ×1.2 at [3.1, 2.1, -1.1]");
+    expect(b.lights.find((l) => l.startsWith("lantern-glow"))).toBe("lantern-glow: point #ffb060 ×1.4 at [3.1, 2.1, 2.05]");
     expect(b.cameras[2]).toMatch(/^close "Close-up": fov [\d.]+ at \[.*\] → \[.*\] 50mm$/);
     expect(b.shots).toBe("0s camera (Wide) → 6.5s orbit (Orbit) → 10.5s close (Close-up)");
     expect(b.events.some((l) => /^#\d+ 0\.5s hero\.walkTo path=\[\[/.test(l))).toBe(true);
