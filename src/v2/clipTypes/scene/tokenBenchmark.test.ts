@@ -155,18 +155,31 @@ async function templateFlow(): Promise<Run> {
   return { name: "Template flow (Phase 7)", calls: h.calls, doc: await h.scene(made.clipId) };
 }
 
+/** The Phase 8 way: one film_shot call, reviewed in words (the light measured offscreen), no image. */
+async function filmShotFlow(): Promise<Run & { result: Record<string, any> }> {
+  const h = harness("compact");
+  const result = await h.call("film_shot", {
+    template: "village-street", characters: [{ id: "hero", name: "Hero", asset: "character-woman" }, { id: "elder", name: "Elder", asset: "character-man" }],
+    action: "Hero walks to the lantern, turns to camera and waves. Hero says \"Good evening!\"",
+    camera: "wide → slow orbit → medium close-up with a focus pull", mood: "dusk fading to night", durationSec: 14,
+  });
+  return { name: "film_shot (Phase 8)", calls: h.calls, doc: await h.scene(result.clipId), result };
+}
+
 const total = (r: Run) => ({ calls: r.calls.length, in: r.calls.reduce((s, c) => s + c.in, 0), out: r.calls.reduce((s, c) => s + c.out, 0), images: r.calls.filter((c) => c.image).length });
 
 beforeEach(() => resetSceneAgentSession());
 
-describe("Scene Phase 7 token benchmark", () => {
+describe("Scene token benchmark (Phases 7 and 8)", () => {
   it("builds the benchmark shot from a template in ≤ 3 calls with ≥ 50 % fewer result characters than the Phase 5/6 flow", async () => {
     const before = await phase6Flow("phase6");
     resetSceneAgentSession();
     const compactSame = await phase6Flow("compact");
     resetSceneAgentSession();
     const after = await templateFlow();
-    const [b, c, t] = [total(before), total(compactSame), total(after)];
+    resetSceneAgentSession();
+    const shot = await filmShotFlow();
+    const [b, c, t, f] = [total(before), total(compactSame), total(after), total(shot)];
     // The template flow: at most 3 calls, a valid scene with everything the brief asks for.
     expect(t.calls).toBeLessThanOrEqual(3);
     const doc = after.doc!;
@@ -183,23 +196,40 @@ describe("Scene Phase 7 token benchmark", () => {
     expect(t.out).toBeLessThanOrEqual(b.out * 0.5);
     expect(c.out).toBeLessThan(b.out * 0.6);
     expect(t.images).toBeLessThan(b.images);
+    // Scene Phase 8 (#363): one film_shot call, a clean review, no image — and clearly fewer characters than Phase 7.
+    expect(f.calls).toBe(1);
+    expect(f.images).toBe(0);
+    expect(shot.result.open).toBeUndefined();
+    expect(shot.result.review).toMatch(/^Clean/);
+    expect(f.in + f.out).toBeLessThan((t.in + t.out) * 0.7);
+    const sd = shot.doc!;
+    expect(validateScene(sd).filter((i) => i.level === "error")).toEqual([]);
+    expect(sd.shots?.length).toBe(3);
+    expect(sd.events!.some((x) => x.obj === "hero" && x.call === "walkTo")).toBe(true);
+    expect(sd.events!.some((x) => x.obj === "hero" && x.call === "gesture")).toBe(true);
+    expect(sd.events!.some((x) => x.call === "orbit")).toBe(true);
+    expect(sd.events!.some((x) => x.call === "rackFocus")).toBe(true);
+    expect(sd.events!.some((x) => x.obj === "fireflies" && x.call === "opacity")).toBe(true);
 
     if (process.env.SCENE_TOKEN_REPORT) {
-      const pct = (x: number, y: number) => `${Math.round((1 - x / y) * 100)} %`;
+      const pct = (x: number, y: number) => { const v = (1 - x / y) * 100; return `${v >= 99 ? v.toFixed(1) : Math.round(v)} %`; };
       const row = (r: Run, x: ReturnType<typeof total>) => `| ${r.name} | ${x.calls} | ${x.in.toLocaleString("en")} | ${x.out.toLocaleString("en")} | ${(x.in + x.out).toLocaleString("en")} | ${x.images} |`;
       const per = (r: Run) => r.calls.map((x, i) => `| ${i + 1} | ${x.tool} | ${x.in} | ${x.out} |${x.image ? " 1 |" : " |"}`).join("\n");
       const md = [
-        "# Token benchmark — Scene Phase 7 (#362)", "",
+        "# Token benchmark — Scene Phase 8 (#363)", "",
         `Brief: “${BENCHMARK_BRIEF}”`, "",
         "Measured by `npm run bench:scene-tokens` (src/v2/clipTypes/scene/tokenBenchmark.test.ts): every call goes through the scene agent tools (`runSceneTool`). Characters in = the tool input as JSON; characters out = the result text; images = contact sheets requested (review_scene).", "",
         "| Flow | Calls | Chars in | Chars out | Chars total | Images |", "|---|---:|---:|---:|---:|---:|",
-        row(before, b), row(compactSame, c), row(after, t), "",
+        row(before, b), row(compactSame, c), row(after, t), row(shot, f), "",
+        `film_shot vs the Phase 7 template flow: ${t.calls} → ${f.calls} call, all characters −${pct(f.in + f.out, t.in + t.out)} (result characters −${pct(f.out, t.out)}), images ${t.images} → ${f.images}. Against the Phase 5/6 flow: ${b.calls} → ${f.calls} call, all characters −${pct(f.in + f.out, b.in + b.out)}.`, "",
         `Template flow vs the Phase 5/6 flow: ${b.calls} → ${t.calls} calls, result characters −${pct(t.out, b.out)}, all characters −${pct(t.in + t.out, b.in + b.out)}, images ${b.images} → ${t.images}. The same Phase 5/6 calls with Phase 7 results (compact reads, diff-only edit results): result characters −${pct(c.out, b.out)}.`, "",
         `## ${before.name}`, "", "| # | Tool | In | Out | Image |", "|---:|---|---:|---:|---:|", per(before), "",
         `## ${compactSame.name}`, "", "| # | Tool | In | Out | Image |", "|---:|---|---:|---:|---:|", per(compactSame), "",
         `## ${after.name}`, "", "| # | Tool | In | Out | Image |", "|---:|---|---:|---:|---:|", per(after), "",
+        `## ${shot.name}`, "", "| # | Tool | In | Out | Image |", "|---:|---|---:|---:|---:|", per(shot), "",
+        "The film_shot result in full (what an agent reads back):", "", "```json", JSON.stringify(shot.result, null, 1), "```", "",
       ].join("\n");
-      writeFileSync(resolve(__dirname, "../../../../docs/v2/benchmark/phase7-tokens.md"), md);
+      writeFileSync(resolve(__dirname, "../../../../docs/v2/benchmark/phase8-tokens.md"), md);
     }
   }, 60_000);
 });

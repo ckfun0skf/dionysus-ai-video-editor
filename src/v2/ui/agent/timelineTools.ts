@@ -61,9 +61,10 @@ const still = { kind: "wall" as const, now: () => 0 };
 /** Scene Phase 4: columns of a contact sheet of `n` frames. */
 const sheetCols = (n: number) => Math.max(1, Math.ceil(Math.sqrt(n * 1.3)));
 /** Scene Phase 4: frames → one captioned contact sheet (JPEG) and each frame's brightness. */
-function stillsSheet(frames: HTMLCanvasElement[], labels: string[], marked: boolean[]): { image?: { data: string; mimeType: string }; luma: ({ mean: number; dark: number; bright: number } | undefined)[] } {
-  const luma = frames.map((f) => { try { const g = f.getContext("2d"); return g ? lumaStats(g.getImageData(0, 0, f.width, f.height).data, 7) : undefined; } catch { return undefined; } });
-  if (!frames.length) return { luma };
+function stillsSheet(frames: HTMLCanvasElement[], labels: string[], marked: boolean[], image = true): { image?: { data: string; mimeType: string }; luma: ({ mean: number; dark: number; bright: number; contrast?: number } | undefined)[] } {
+  const luma = frames.map((f) => { try { const g = f.getContext("2d"); return g ? lumaStats(g.getImageData(0, 0, f.width, f.height).data, image ? 7 : 2) : undefined; } catch { return undefined; } });
+  // Scene Phase 8 (#363): the text-first review measures brightness and contrast only (no sheet).
+  if (!frames.length || !image) return { luma };
   const cols = sheetCols(frames.length), cellW = frames[0].width, cellH = frames[0].height, label = 18, rows = Math.ceil(frames.length / cols);
   const sheet = document.createElement("canvas"); sheet.width = cols * cellW; sheet.height = rows * (cellH + label);
   const g = sheet.getContext("2d");
@@ -826,7 +827,9 @@ export async function runTimelineTool(engine: Engine, source: FrameSource | unde
     // Scene Phase 4 (#353): tools may render stills (review_scene), reading a temporary scene before the media store.
     const stills: ClipAgentApi["stills"] = source || blobs ? async (p, ticks, o) => {
       const src = o.extraBlobs && blobs ? playerFrameSource(withExtraBlobs(blobs, o.extraBlobs)) : source ?? playerFrameSource(blobs!);
-      return stillsSheet(await src.frames(p, ticks, Math.floor(o.sheetWidth / sheetCols(ticks.length))), o.labels, o.marked ?? []);
+      // Scene Phase 8 (#363): image false = a tiny offscreen frame per time (160 px wide at most) for the histogram only.
+      const w = o.image === false ? Math.min(160, o.sheetWidth) : Math.floor(o.sheetWidth / sheetCols(ticks.length));
+      return stillsSheet(await src.frames(p, ticks, w), o.labels, o.marked ?? [], o.image !== false);
     } : undefined;
     return owner.agent.run(name, a, { project, edit: (label, apply) => engine.dispatch({ label, apply }, name), ...(blobs ? { blobs } : {}), ...(stills ? { stills } : {}) });
   }

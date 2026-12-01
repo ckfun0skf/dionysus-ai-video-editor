@@ -1058,7 +1058,9 @@ function freeCamId(doc: SceneDoc, stem: string): string {
 
 // ------------------------------------------------------------------------------------------------ review checks
 
-export type SceneCheckKind = "overlap" | "out-of-frame" | "occluded" | "head-cut" | "camera-inside" | "camera-below-floor" | "dark" | "bright";
+export type SceneCheckKind = "overlap" | "out-of-frame" | "occluded" | "head-cut" | "camera-inside" | "camera-below-floor" | "dark" | "bright"
+  // Scene Phase 8 (#363): the text-first review (domain/sceneReview.ts).
+  | "small-subject" | "headroom" | "limbs-cut" | "composition" | "screen-direction" | "line-cross" | "eyeline" | "idle" | "flat";
 export interface SceneCheck { kind: SceneCheckKind; level: "warning" | "info"; at: number; camera?: string; objects?: string[]; message: string; fix?: string }
 
 /** The times a review looks at: around each shot (start, middle, end) or spread over the length. */
@@ -1099,8 +1101,12 @@ function touchingPairs(doc: SceneDoc, st: SceneState): Set<string> {
   const byObj = new Map<string, SceneEvent[]>();
   for (const e of eventsOf(doc)) if (e.at <= st.t + 1e-9) { const l = byObj.get(e.obj) ?? []; l.push(e); byObj.set(e.obj, l); }
   for (const [obj, list] of byObj) {
-    const last = list.filter((e) => e.call === "sit" || e.call === "stand").sort((a, b) => a.at - b.at).pop();
+    const moves = list.filter((e) => e.call === "sit" || e.call === "stand").sort((a, b) => a.at - b.at);
+    const last = moves.pop();
     if (last?.call === "sit" && isObj(last.args) && typeof last.args.seat === "string") pairs.add(key(obj, last.args.seat));
+    // Scene Phase 8: still getting up from the seat (the stand's length and a moment after) touches it too.
+    const prev = moves.pop();
+    if (last?.call === "stand" && st.t < last.at + (last.dur ?? 0.8) + 0.4 && prev?.call === "sit" && isObj(prev.args) && typeof prev.args.seat === "string") pairs.add(key(obj, prev.args.seat));
   }
   for (const o of st.objects) if (o.held) pairs.add(key(o.id, o.held.by));
   return pairs;
@@ -1209,7 +1215,7 @@ function segmentHitsBox(a: Vec3, b: Vec3, box: { min: Vec3; max: Vec3 }, inset =
 }
 
 /** The objects camera `id` is aimed at by `t`: frame / follow / orbit / rackFocus / focus targets and its lens focus. */
-function cameraSubjects(doc: SceneDoc, id: string, t: number): Set<string> {
+export function cameraSubjects(doc: SceneDoc, id: string, t: number): Set<string> {
   const out = new Set<string>();
   const def = sceneCameraDefs(doc).find((c) => c.id === id);
   if (typeof def?.lens?.focus === "string") out.add(def.lens.focus);
@@ -1221,13 +1227,14 @@ function cameraSubjects(doc: SceneDoc, id: string, t: number): Set<string> {
 }
 
 /** Brightness statistics of RGBA pixels (sampled every `step` pixels): mean luma 0..255 and dark / bright fractions. */
-export function lumaStats(data: ArrayLike<number>, step = 4): { mean: number; dark: number; bright: number } {
-  let sum = 0, n = 0, dark = 0, bright = 0;
+export function lumaStats(data: ArrayLike<number>, step = 4): { mean: number; dark: number; bright: number; contrast: number } {
+  let sum = 0, sq = 0, n = 0, dark = 0, bright = 0;
   for (let i = 0; i + 2 < data.length; i += 4 * Math.max(1, step)) {
     const y = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
-    sum += y; n++; if (y < 20) dark++; if (y > 245) bright++;
+    sum += y; sq += y * y; n++; if (y < 20) dark++; if (y > 245) bright++;
   }
-  return n ? { mean: r3(sum / n), dark: r3(dark / n), bright: r3(bright / n) } : { mean: 0, dark: 1, bright: 0 };
+  // Scene Phase 8 (#363): contrast = the standard deviation of luma (0..~128), for the text-first review's "flat" check.
+  return n ? { mean: r3(sum / n), dark: r3(dark / n), bright: r3(bright / n), contrast: r3(Math.sqrt(Math.max(0, sq / n - (sum / n) ** 2))) } : { mean: 0, dark: 1, bright: 0, contrast: 0 };
 }
 
 /** Too dark or too bright, from `lumaStats`. */

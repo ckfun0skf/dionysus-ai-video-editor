@@ -19,6 +19,7 @@ import {
   emptyScene, sceneCredits, sceneLibrary, WORLD_RECIPES,
   sceneBrief, sceneDetail, sceneDiff, sceneObjectsSummary, sceneTemplateList, templateFromScene, templateOverridesProblem, sceneFromTemplate, SCENE_PALETTES as PALETTES, SCENE_POST_PRESETS as POSTS, TIMES_OF_DAY as TIMES,
   type TemplateOverrides, type TemplateReport,
+  contrastVerdict, filmSequence, filmShot, fixLight, reviewShotText, type FilmShotInput, type FilmShotReport, type FilmSequenceInput, type ShotLine,
   blockFromScene, projectAssetId, projectAssetProblem, removeProjectSceneAsset, sceneAssetCredits, searchSceneAssets, setProjectSceneAsset, SCENE_ASSET_KINDS,
   type AssetVersion, type Placement, type Project, type ProjectSceneAsset, type SceneAssetKind, type SceneCheck, type SceneDoc, type StageBrief,
 } from "../../domain";
@@ -135,29 +136,40 @@ async function store(blobs: NonNullable<ClipAgentApi["blobs"]>, assetId: string,
 
 /** Add a scene clip holding `doc` on the main track (one undo step) and open the editing session on its first version. */
 async function createClip(api: ClipAgentApi, blobs: NonNullable<ClipAgentApi["blobs"]>, doc: SceneDoc, a: Record<string, unknown>): Promise<{ clip: ReturnType<typeof timelineReview.clipJson>; assetId: string } | { error: string }> {
-  const assetId = newId("ast");
-  const version = await store(blobs, assetId, doc);
+  const r = await createClips(api, blobs, [{ doc, name: typeof a.name === "string" && a.name ? a.name : undefined, durationSec: typeof a.durationSec === "number" ? a.durationSec : undefined }], typeof a.atSec === "number" ? a.atSec : undefined, "Add 3D scene");
+  return "error" in r ? r : r[0];
+}
+/** Scene Phase 8 (#363): add scene clips back to back on the main track (one undo step); the session opens on the last. */
+async function createClips(api: ClipAgentApi, blobs: NonNullable<ClipAgentApi["blobs"]>, list: { doc: SceneDoc; name?: string; durationSec?: number }[], atSec: number | undefined, label: string): Promise<{ clip: ReturnType<typeof timelineReview.clipJson>; assetId: string }[] | { error: string }> {
   const p0 = api.project();
   const root = p0.compositions[p0.rootCompositionId];
   const main = ops.mainTrack(root);
   if (!main) return { error: "The timeline has no main track." };
-  const end = main.placements.reduce((m, x) => Math.max(m, x.startTicks + x.durationTicks), 0);
-  const durSec = (typeof a.durationSec === "number" ? a.durationSec : undefined) ?? doc.durationSec ?? 5;
-  const pl: Placement = {
-    id: newId("plc"), startTicks: typeof a.atSec === "number" ? secondsToTicks(a.atSec) : end, durationTicks: Math.max(1, secondsToTicks(durSec)),
-    sourceInTicks: 0, source: { kind: "assetVersion", assetId, versionId: version.id }, clipType: "scene",
-  };
-  const name0 = typeof a.name === "string" && a.name ? a.name : doc.name || "3D scene";
-  const changed = api.edit("Add 3D scene", (p) => {
-    const withAsset: Project = { ...p, assets: { ...p.assets, [assetId]: { id: assetId, kind: "scene", name: name0, selectedVersionId: version.id, versions: [version] } } };
-    const id = withAsset.rootCompositionId;
-    return { ...withAsset, compositions: { ...withAsset.compositions, [id]: ops.insertPlacement(withAsset.compositions[id], main.id, pl) } };
+  let at = atSec !== undefined ? secondsToTicks(atSec) : main.placements.reduce((m, x) => Math.max(m, x.startTicks + x.durationTicks), 0);
+  const made: { assetId: string; version: AssetVersion; pl: Placement; name: string }[] = [];
+  for (const x of list) {
+    const assetId = newId("ast");
+    const version = await store(blobs, assetId, x.doc);
+    const durSec = x.durationSec ?? x.doc.durationSec ?? 5;
+    const pl: Placement = { id: newId("plc"), startTicks: at, durationTicks: Math.max(1, secondsToTicks(durSec)), sourceInTicks: 0, source: { kind: "assetVersion", assetId, versionId: version.id }, clipType: "scene" };
+    at += pl.durationTicks;
+    made.push({ assetId, version, pl, name: x.name || x.doc.name || "3D scene" });
+  }
+  const changed = api.edit(label, (p) => {
+    let q: Project = { ...p, assets: { ...p.assets } };
+    for (const m of made) {
+      q.assets[m.assetId] = { id: m.assetId, kind: "scene", name: m.name, selectedVersionId: m.version.id, versions: [m.version] };
+      const id = q.rootCompositionId;
+      q = { ...q, compositions: { ...q.compositions, [id]: ops.insertPlacement(q.compositions[id], main.id, m.pl) } };
+    }
+    return q;
   });
   if (!changed) return { error: "The clip could not be added." };
-  const p = api.project(), placed = findClip(p, pl.id)!;
-  // P79: the agent's next edits of this clip update this first version (mode "new"), not one version per call.
-  session = clipVersion.versionSaveModeOf(p) === "new" ? { assetId, clipId: pl.id, versionId: version.id, at: Date.now() } : undefined;
-  return { clip: timelineReview.clipJson(p, placed), assetId };
+  const p = api.project();
+  const last = made[made.length - 1];
+  // P79: the agent's next edits of the last clip update its first version (mode "new"), not one version per call.
+  session = clipVersion.versionSaveModeOf(p) === "new" ? { assetId: last.assetId, clipId: last.pl.id, versionId: last.version.id, at: Date.now() } : undefined;
+  return made.map((m) => ({ clip: timelineReview.clipJson(p, findClip(p, m.pl.id)!), assetId: m.assetId }));
 }
 
 /** Scene Phase 7 (#362): a template and its overrides from a tool input -> the scene. */
@@ -202,12 +214,126 @@ async function reviewScene(api: ClipAgentApi, p: Project, pl: Placement, asset: 
     extraBlobs: { [key]: new Blob([JSON.stringify(view)], { type: SCENE_MIME }) },
   });
   const all = [...checks];
-  r.luma.forEach((l, i) => { const v = l && lumaVerdict(l, times[i], cams[i]); if (v) all.push(v); });
+  r.luma.forEach((l, i) => { const v = l && (lumaVerdict(l, times[i], cams[i]) ?? (out === json ? undefined : contrastVerdict(l, times[i], cams[i]))); if (v) all.push(v); });
   const warnings = all.filter((c) => c.level === "warning").length;
   return { ok: true, changed: false, ...(r.image ? { image: r.image } : {}), text: out({
     clipId, frames: times.map((t, i) => ({ index: i + 1, at: t, camera: cams[i], ...(r.luma[i] ? { luma: r.luma[i] } : {}) })), problems: all,
     summary: warnings ? `${warnings} problem${warnings === 1 ? "" : "s"} to fix; then review again.` : "No problems found by the checks; look at the sheet for composition and mood.",
   }) };
+}
+
+// ---------------------------------------------------------------- Scene Phase 8 (#363): one-call shots, text-first review
+
+/**
+ * Brightness and contrast of `doc` at `times` from tiny offscreen frames — no image goes back to the agent. Undefined
+ * when the host can't render (tests, no app).
+ */
+async function measureLight(api: ClipAgentApi, p: Project, doc: SceneDoc, times: number[], at?: { pl: Placement; asset: Project["assets"][string] }): Promise<SceneCheck[] | undefined> {
+  if (!api.stills || !times.length) return undefined;
+  const asset = at?.asset ?? ({ id: "scene-measure", kind: "scene", name: "measure", versions: [] } as unknown as Project["assets"][string]);
+  const pl = at?.pl ?? ({ id: "scene-measure" } as Placement);
+  const key = `scene-review/${asset.id}/${newId("lum")}`;
+  const proj = reviewProject(p, pl, asset, key, Math.max(...times) + 1);
+  let r: Awaited<ReturnType<NonNullable<ClipAgentApi["stills"]>>>;
+  try { r = await api.stills(proj, times.map((t) => secondsToTicks(t)), { sheetWidth: 160, labels: times.map((t) => `${t}s`), image: false, extraBlobs: { [key]: new Blob([JSON.stringify(doc)], { type: SCENE_MIME }) } }); } catch { return undefined; }
+  const out: SceneCheck[] = [];
+  r.luma.forEach((l, i) => {
+    if (!l) return;
+    const cam = activeCameraAt(doc, times[i]);
+    const v = lumaVerdict(l, times[i], cam) ?? contrastVerdict(l, times[i], cam);
+    if (v) out.push(v);
+  });
+  return out;
+}
+
+/** film_shot's light pass: measure, fix (`fixLight`), measure again (two rounds at most). */
+async function lightPass(api: ClipAgentApi, p: Project, doc: SceneDoc): Promise<{ doc: SceneDoc; fixed: string[]; open: SceneCheck[]; measured: number }> {
+  const times = reviewTimes(doc, 6);
+  let d = doc, v = await measureLight(api, p, d, times);
+  if (!v) return { doc, fixed: [], open: [], measured: 0 };
+  const fixed: string[] = [];
+  for (let round = 0; round < 2 && v.length; round++) {
+    const f = fixLight(d, v, times);
+    if (!f.fixed.length) break;
+    d = f.doc; fixed.push(...f.fixed);
+    v = (await measureLight(api, p, d, times)) ?? [];
+  }
+  return { doc: d, fixed, open: v, measured: times.length };
+}
+
+/** What film_shot reports: what was made, what it fixed and what it couldn't — a few lines. */
+function shotResult(r: FilmShotReport, light: { fixed: string[]; open: SceneCheck[]; measured: number }): Record<string, unknown> {
+  const fixed = [...r.fixed, ...light.fixed], open = [...r.open, ...light.open.map((c) => c.message)];
+  return {
+    made: r.made, shots: r.shots, ...(fixed.length ? { fixed } : {}), ...(open.length ? { open } : {}), ...(r.skipped?.length ? { skipped: r.skipped } : {}),
+    review: open.length ? `${open.length} problem${open.length === 1 ? "" : "s"} left (open).` : `Clean: staging, framing, cuts and pacing checked in words${light.measured ? `, light measured on ${light.measured} frames` : ""}; no image needed.`,
+  };
+}
+
+/** The film_shot input from a tool call. */
+const SHOT_KEYS = ["template", "scene", "characters", "action", "camera", "mood", "durationSec", "subject", "seed", "name"] as const;
+function shotInput(a: Record<string, unknown>): FilmShotInput {
+  const o: Record<string, unknown> = {};
+  for (const k of SHOT_KEYS) if (a[k] !== undefined) o[k] = a[k];
+  return o as FilmShotInput;
+}
+
+/** film_shot: build (pure), measure the light offscreen and fix it. */
+async function filmShotDoc(a: Record<string, unknown>, api: ClipAgentApi, base: SceneDoc | undefined): Promise<{ doc: SceneDoc; info: Record<string, unknown> } | { error: string }> {
+  const p = api.project();
+  const r = filmShot(shotInput(a), { base, lib: p.sceneLibrary, aspect: p.settings.width / p.settings.height });
+  if ("error" in r) return r;
+  const light = await lightPass(api, p, r.doc);
+  return { doc: light.doc, info: shotResult(r.report, light) };
+}
+
+/** film_sequence: every shot on one set with continuity; clips back to back, or the storyboard's scene shots. */
+async function filmSequenceTool(a: Record<string, unknown>, api: ClipAgentApi, blobs: NonNullable<ClipAgentApi["blobs"]>, out: (v: unknown) => string): Promise<ClipAgentResult> {
+  const p = api.project();
+  const input = { ...shotInput(a), shots: a.shots } as FilmSequenceInput;
+  let slots: { slotId: string; shotId: string; assetId?: string }[] | undefined;
+  if (a.storyboard === true) {
+    const b = p.storyboard;
+    if (!b) return fail('No storyboard yet (create_storyboard), or give "shots".');
+    const scene = b.order.map((id) => b.shots[id]).filter((x) => x && x.render === "scene" && x.clipSlot && b.slots[x.clipSlot]?.type === "scene");
+    if (!scene.length) return fail('The storyboard has no 3D scene shots (render "scene" with a scene asset as "clip").');
+    slots = scene.map((x) => ({ slotId: x.clipSlot!, shotId: x.id, assetId: b.slots[x.clipSlot!].assetId }));
+    // The shot's own words are the action (the scene asset's brief describes the set, which the template gives).
+    input.shots = scene.map((x): ShotLine => ({ action: x.prompt || x.description || b.slots[x.clipSlot!].prompt, ...(x.camera ? { camera: x.camera } : {}), ...(typeof x.durationSec === "number" ? { durationSec: x.durationSec } : {}), ...(x.title ? { name: x.title } : {}) }));
+    // The shots' character references play the template's roles (the same people in every shot).
+    if (input.characters === undefined) {
+      const names = [...new Set(scene.flatMap((x) => x.slotIds.map((id) => b.slots[id]).filter((s) => s?.type === "character").map((s) => s!.name)))];
+      if (names.length) input.characters = names;
+    }
+  } else if (a.storyboard !== undefined && a.storyboard !== false) return fail('"storyboard" must be true (film the storyboard 3D scene shots) or left out.');
+  const seq = filmSequence(input, { lib: p.sceneLibrary, aspect: p.settings.width / p.settings.height });
+  if ("error" in seq) return fail(seq.error);
+  const docs: SceneDoc[] = [], lines: string[] = [], open: string[] = [];
+  let measured = 0, fixes = 0;
+  for (const [i, x] of seq.shots.entries()) {
+    const light = await lightPass(api, p, x.doc);
+    docs.push(light.doc); measured += light.measured;
+    const res = shotResult(x.report, light);
+    const nFixed = (res.fixed as string[] | undefined)?.length ?? 0;
+    fixes += nFixed;
+    lines.push(`${i + 1}. ${light.doc.durationSec}s ${x.report.shots}${nFixed ? `; fixed ${nFixed}` : ""}${x.report.skipped?.length ? `; skipped ${x.report.skipped.join(" ")}` : ""}`);
+    for (const m of (res.open as string[] | undefined) ?? []) open.push(`${i + 1}: ${m}`);
+  }
+  const review = open.length ? `${open.length} problem${open.length === 1 ? "" : "s"} left (open).` : `Clean: every shot checked in words${measured ? `, light measured on ${measured} frames` : ""}; continuity carried from shot to shot.`;
+  if (slots) {
+    const keys: { slotId: string; key: string; versionId: string }[] = [];
+    for (const [i, s] of slots.entries()) {
+      const versionId = newId("ver"), key = `${s.assetId ?? newId("ast")}/${versionId}`;
+      await blobs.put(key, new Blob([JSON.stringify(docs[i], null, 2)], { type: SCENE_MIME }));
+      keys.push({ slotId: s.slotId, key, versionId });
+    }
+    const changed = api.edit("AI: film storyboard sequence", (q) => keys.reduce((acc, k) => board.addStoryVersion(acc, { slot: k.slotId }, sceneMediaRef(k.key), { versionId: k.versionId }), q));
+    if (!changed) return fail("The sequence could not be stored.");
+    return { ok: true, changed, text: out({ storyboardShots: slots.map((s) => s.shotId), shots: lines, ...(fixes ? { fixes } : {}), ...(open.length ? { open } : {}), review, next: "Send the storyboard to the timeline (or update it) to get the scene clips." }) };
+  }
+  const made = await createClips(api, blobs, docs.map((d) => ({ doc: d })), typeof a.atSec === "number" ? a.atSec : undefined, "Add 3D scene sequence");
+  if ("error" in made) return fail(made.error);
+  return { ok: true, changed: true, text: out({ clipIds: made.map((m) => m.clip.id), shots: lines, ...(fixes ? { fixes } : {}), ...(open.length ? { open } : {}), review }) };
 }
 
 /** Scene Phase 4: draft_scene_from_shot — a first-draft scene for a storyboard shot, merged with the current version. */
@@ -281,6 +407,20 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
     if ("error" in c) return fail(c.error);
     return { ok: true, changed: true, text: out({ clipId: c.clip.id, assetId: c.assetId, ...templateResult(t.doc, t.report), next: "review_scene { clipId } to look at it; block_action / set_mood / use_asset to change it." }) };
   }
+  // Scene Phase 8 (#363): one-call shots and sequences.
+  if (name === "film_sequence") {
+    if (a.atSec !== undefined && !(typeof a.atSec === "number" && a.atSec >= 0)) return fail('"atSec" must be seconds ≥ 0.');
+    return filmSequenceTool(a, api, blobs, out);
+  }
+  if (name === "film_shot" && (a.clipId === undefined || a.clipId === "")) {
+    if (a.atSec !== undefined && !(typeof a.atSec === "number" && a.atSec >= 0)) return fail('"atSec" must be seconds ≥ 0.');
+    const f = await filmShotDoc(a, api, undefined);
+    if ("error" in f) return fail(f.error);
+    const c = await createClip(api, blobs, f.doc, { ...a, name: a.name ?? f.doc.name, durationSec: f.doc.durationSec });
+    if ("error" in c) return fail(c.error);
+    const pic = a.image === true ? await runSceneTool("review_scene", { clipId: c.clip.id }, api, toolOpts) : undefined;
+    return { ok: true, changed: true, ...(pic?.image ? { image: pic.image } : {}), text: out({ clipId: c.clip.id, ...f.info }) };
+  }
   // Scene Phase 4 (#353): presets need no clip; drafting works on the storyboard.
   if (name === "list_scene_presets") {
     const full = a.full !== false;
@@ -334,11 +474,21 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
     if (a.times !== undefined && !(Array.isArray(a.times) && a.times.every((t) => typeof t === "number" && Number.isFinite(t) && t >= 0))) return fail('"times" must be a list of scene seconds ≥ 0.');
     const count = typeof a.count === "number" ? Math.max(1, Math.min(24, Math.round(a.count))) : 6;
     const times = (Array.isArray(a.times) && a.times.length ? (a.times as number[]) : reviewTimes(doc, count)).slice(0, name === "review_scene" ? 24 : 72);
-    const checks = checkScene(doc, { times, aspect: p.settings.width / p.settings.height, camera });
-    if (name === "check_scene") return { ok: true, changed: false, text: out({ clipId, times, problems: checks, ...(checks.length ? {} : { note: "No problems found at these times." }) }) };
-    return reviewScene(api, p, pl, asset, doc, times, checks, camera, clipId, typeof a.maxWidth === "number" ? a.maxWidth : 1280, out);
+    // Scene Phase 8 (#363): the text-first review (framing, cuts, pacing on top of the staging checks); Phase 6
+    // results keep Phase 4's checks only.
+    const checks = legacy ? checkScene(doc, { times, aspect: p.settings.width / p.settings.height, camera }) : reviewShotText(doc, { times, aspect: p.settings.width / p.settings.height, camera });
+    if (name === "check_scene") {
+      if (legacy) return { ok: true, changed: false, text: out({ clipId, times, problems: checks, ...(checks.length ? {} : { note: "No problems found at these times." }) }) };
+      // …and the light from tiny offscreen frames when the host can render (light: false skips it).
+      const light = a.light !== false ? await measureLight(api, p, camera ? setSceneShots(doc, [{ at: 0, camera }]) : doc, times.slice(0, 24), { pl, asset }) : undefined;
+      const all = [...checks, ...(light ?? [])];
+      const warn = all.filter((c) => c.level === "warning").length;
+      return { ok: true, changed: false, text: out({ clipId, times, problems: all.map(({ at, kind, level, camera: c, objects, message, fix }) => ({ at, kind, level, ...(c ? { camera: c } : {}), ...(objects?.length ? { objects } : {}), message, ...(fix ? { fix } : {}) })),
+        summary: warn ? `${warn} problem${warn === 1 ? "" : "s"} to fix.` : `No problems${light ? "; light measured" : ""}${all.length ? " (notes only)" : ""}.` }) };
+    }
+    return reviewScene(api, p, pl, asset, doc, times, checks, camera, clipId, typeof a.maxWidth === "number" ? a.maxWidth : legacy ? 1280 : 640, out);
   }
-  if (!isSceneEditTool(name) && name !== "apply_scene_edits" && name !== "use_template") return fail(`Unknown tool ${name}.`);
+  if (!isSceneEditTool(name) && name !== "apply_scene_edits" && name !== "use_template" && name !== "film_shot") return fail(`Unknown tool ${name}.`);
   if (a.newVersion !== undefined && typeof a.newVersion !== "boolean") return fail('"newVersion" must be true or false.');
 
   const input = await withFiles(name, a);
@@ -349,7 +499,12 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
     if ("error" in got) return fail(got.error);
   }
   let r: { ok: true; doc: SceneDoc; info: Record<string, unknown>; warnings: string[] } | { ok: false; error: string };
-  if (name === "use_template") {
+  if (name === "film_shot") {
+    // Scene Phase 8 (#363): film this clip's scene (or a template / brief in its place) as a new version.
+    const f = await filmShotDoc(a, api, doc);
+    if ("error" in f) return fail(f.error);
+    r = { ok: true, doc: f.doc, info: f.info, warnings: [] };
+  } else if (name === "use_template") {
     // Scene Phase 7 (#362): replace this clip's scene with a template's (a new version under the version rules).
     const t = templateFromInput(a, api);
     if ("error" in t) return fail(t.error);
@@ -380,6 +535,10 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
   const saved = coalesce ? "updated this session's version" : mode === "new" ? "new version" : "replaced the shown version";
   const info = { id: shown?.id, number: a2.versions.findIndex((v) => v.id === shown?.id) + 1, of: a2.versions.length, mode, saved };
   if (legacy) return { ok: true, changed, text: json({ clipId, ...r.info, ...(r.warnings.length ? { warnings: r.warnings } : {}), version: info }) };
+  if (name === "film_shot") {
+    const pic = a.image === true ? await runSceneTool("review_scene", { clipId }, api, toolOpts) : undefined;
+    return { ok: true, changed, ...(pic?.image ? { image: pic.image } : {}), text: out({ clipId, ...r.info, version: `v${info.number} of ${info.of} (${info.saved})` }) };
+  }
   // Scene Phase 7 (#362): only what changed — added / changed / removed ids and a one-line summary.
   let extra: Record<string, unknown> = compactInfo(r.info);
   if (name === "apply_scene_edits") {
