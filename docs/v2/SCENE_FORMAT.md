@@ -661,6 +661,96 @@ shot: [village street](benchmark/phase7-template-village-street.jpg), [forest cl
 [tavern interior](benchmark/phase7-template-tavern-interior.jpg), [rooftop at night](benchmark/phase7-template-rooftop-night.jpg),
 [beach at golden hour](benchmark/phase7-template-beach-golden.jpg), [classroom](benchmark/phase7-template-classroom.jpg).
 
+## One-call shots, text-first review and sequences (Scene Phase 8, #363)
+
+Nothing new in the format: `film_shot` and `film_sequence` produce ordinary `dionysus.scene/1` scenes, and the new
+checks are how the tools answer.
+
+**`film_shot`** (`domain/sceneShot.ts`) makes a whole shot from a few words, in one call:
+
+```json
+{ "template": "village-street", "characters": ["Ana", "Ben"],
+  "action": "Ana walks to the lantern, turns to camera and waves. Ana says \"Good evening!\"",
+  "camera": "wide → slow orbit → medium close-up with a focus pull", "mood": "dusk fading to night", "durationSec": 14 }
+```
+
+1. **The set**: a template with its overrides (`characters`, `seed`, the mood as `timeOfDay` / `timeTo` / `palette` /
+   `post`), or `scene` (a `stage_scene` brief), or the clip's scene as it is (`clipId` without either).
+2. **The mood** in words — a time of day, "X fading to Y" (or `X → Y`: the light changes over the shot), a palette, a
+   post preset, a look preset (`rainy`, `interior-lamp` …) — or `{ timeOfDay, timeTo, palette, post, preset }`.
+3. **The action**: `block_action` sentences. Without `durationSec` the shot lasts the action + 1.5 s (at least 3 s).
+4. **The camera plan**: steps separated by `→`, `->`, `,`, `;`, "then" or "cut to". Each step names a shot size (wide,
+   full, medium, close-up / medium close-up, extreme close-up), a move (orbit, push in, pull back, follow, handheld,
+   crane, truck, static), "slow", "focus pull" / "rack focus", an angle (profile, from behind, three-quarter) or a
+   height (low angle, high angle, overhead). Or steps `[{ shot, move?, focusPull?, angle?, height?, subject?, weight? }]`.
+   The plan replaces the set's cameras: the first step is the main camera (a template's art-directed wide pose is kept
+   for a wide first step), every other step a new camera (`orbit`, `close`, `medium` …) with a shot. Each is framed on
+   the subject (the first character that acts, or `subject`) at its cut with a `frame` event, then its move: `orbit`
+   (60°, 35° when slow, around the subject as it moves), `dolly` (push / pull), `crane`, `truck`, `handheld`, `follow`.
+   A focus pull is a `rackFocus` from far behind onto the subject early in the shot (lens f/2; `world.post.dof` is
+   added). Close-ups get a 50 mm lens (85 mm for extreme close-ups); a subject that walks through a closer shot is
+   followed. **Cuts on action**: the cuts split the length evenly by weight and then move to the nearest beat start (a
+   turn, a gesture, a line) within 20 % of the length, so each shot shows a whole action.
+5. **Review and fix, in words** (up to five rounds): framing cameras whose subject is hidden or out of frame turn to
+   another angle or follow it; too small → a tighter shot; feet or head cut off → a wider one; too much headroom →
+   framed again; a camera inside an object → another angle; under the ground → a higher angle; screen direction, the
+   line or an eyeline broken at a cut → the shot after the cut from the other side; nothing happening at the end → a
+   shorter shot (when the length is free), in the middle → a slow push-in.
+6. **The light**, when the app can render: the host draws tiny frames (160 px, no image goes back) and measures them;
+   frames too dark from some time on get the exposure and the fill raised from a little before, dark throughout raises
+   the exposure, too bright lowers it, flat frames raise the post contrast (`fixLight`); measured again (two rounds).
+
+It answers in a few lines — what it made, the shots, what it fixed and what is still open — and with `image: true`
+also a small contact sheet:
+
+```json
+{ "clipId": "plc_…", "made": "Village street at dusk with hero (character-woman), elder (character-man); 14s; 3 shots; 4 beats; dusk → night.",
+  "shots": "0s camera → 6.8s orbit full → 9.9s close closeup (focus pull)",
+  "review": "Clean: staging, framing, cuts and pacing checked in words, light measured on 9 frames; no image needed." }
+```
+
+**The text-first review** (`domain/sceneReview.ts`, `reviewShotText`; `check_scene` and `review_scene` use it) adds to
+Phase 4's staging checks:
+
+| Kind | What it finds |
+|---|---|
+| `small-subject` | The subject is under 60 % of the height its shot size wants (wide 12 %, full 50 %, medium 100 %, close-up 200 % of the frame's height): too far away. A tiny character in a camera that isn't framing it is a note. |
+| `headroom` | Too much space above the head in a medium or close shot (a warning); the head touching the top in a full or medium shot (a note). |
+| `limbs-cut` | The feet cut off in a full or wide shot. |
+| `composition` | The eyes below the middle of a close or medium shot (the rule of thirds puts them a third from the top): a note. |
+| `screen-direction` | A subject moving left → right before a cut and right → left after it (the camera crossed the line). |
+| `line-cross` | Two characters seen on both sides of a cut swap sides. |
+| `eyeline` | After a cut a character looks away from the side its partner was on before it. |
+| `idle` | Nothing happens (no character or camera move, no cut) for max(4 s, 30 % of the length). |
+| `flat` | Low contrast (the luma standard deviation under 16) — from the host's histogram, like `dark` and `bright`. |
+
+`check_scene` measures the light from tiny offscreen frames when the app can render (`light: false` skips it), so it
+usually answers everything in words; `review_scene`'s contact sheet is 640 px wide by default and is for when the look
+itself is in question. Problems have `at`, `kind`, `level` (`warning` or `info` for notes), `camera`, `objects`,
+`message` and a `fix` hint.
+
+**`film_sequence`** films a storyboard: one line per shot — `"Ana walks to the lantern | wide → orbit | 5s | night"`
+(action | camera plan | seconds | mood; parts may be tagged `camera:` / `mood:`) or `{ action, camera, durationSec?,
+mood?, name?, subject? }` — on ONE set: the same template (or brief) and seed, the same characters, the same look.
+**Continuity** is automatic: each shot starts where the last ended — the characters' positions and facing, who sits on
+which seat (a character that stood up stands), props that were moved or are held, and the time of day (a shot whose
+light changed to night starts the next at night; a line's mood changes it). Every shot is filmed and reviewed like
+`film_shot`. The clips go back to back on the timeline (one undo step); with `storyboard: true` the storyboard's 3D
+scene shots (render `scene`) are filmed from their prompt, camera note and length, their character references fill the
+roles, and each becomes a new version of its scene asset.
+
+**Editor**: Scene › **Film a shot** (desktop form; the phone's *Film* tool opens it in a sheet): the set (a template or
+this scene as it is), characters, action, camera plan, mood and seconds; *Film shot* replaces the scene (asked first
+when it has objects; one step of the editor's undo) and says what it made, fixed and couldn't fix. *Sequence* (one line
+per shot) with *Film the sequence after this clip* adds the shots on the clip's track after it (one project undo step).
+
+**Token benchmark** ([report](benchmark/phase8-tokens.md)): the benchmark shot from one `film_shot` call — 1 call,
+692 characters in and out, no image, a clean review — against the Phase 7 template flow (`use_template`, then
+`review_scene`: 2 calls, 2,471 characters with Phase 8's longer review, 1 contact sheet): −72 % characters and no image;
+against the Phase 5/6 flow (28 calls, 190,798 characters, 2 contact sheets): −99.6 %. Renders:
+[before](benchmark/phase8-before.jpg) (the Phase 7 template shot) and [after](benchmark/phase8-after.jpg) (from
+`film_shot`); [the 4-shot sequence](benchmark/phase8-sequence.jpg), one frame per shot.
+
 ## Validation
 
 `validateScene` reports errors and warnings with JSON paths (`events[3].args.value: must be [x, y, z] numbers.`):
@@ -813,6 +903,7 @@ the schemas) and AI guide RULE 79:
 | `build_world`, `list_scene_library`, `set_scene_library` (Phase 5) | World pieces from recipes and wind; the starter pack and a scene's embedded files with their licence (see [World building](#world-building-scene-phase-5-354)). |
 | `search_assets`, `use_asset`, `save_asset` (Phase 6) | Search the built-in CC0 set, the project library and Poly Haven; put an asset or a saved character / location / rig into a scene by id or name (a ref, nothing copied); save building blocks and import files into the project library (see [Shared asset library](#shared-asset-library-scene-phase-6-361)). |
 | `use_template`, `list_scene_templates` (Phase 7) | A whole starting scene from a template with overrides, as a new clip or replacing a clip's scene; the templates with their roles (see [Templates and compact reads](#templates-and-compact-reads-scene-phase-7-362)). `save_asset` kind `template` saves a scene as one. |
+| `film_shot`, `film_sequence` (Phase 8) | A whole shot from words in one call (set, mood, action, camera plan), reviewed and fixed in words, answering made / fixed / open; a storyboard as a sequence of shots on one set and cast with continuity, as clips or as the storyboard's scene versions (see [One-call shots](#one-call-shots-text-first-review-and-sequences-scene-phase-8-363)). Phase 8 also makes `check_scene` the text-first review (framing, cuts, pacing, the measured light) and `review_scene` sheets small (640 px). |
 | `apply_scene_edits` (P79) | A list of the edits above (`{ tool, …its fields }`, at most 200) applied in order as **one** undo step and one save. All or nothing: if one is refused nothing changes and the error names it (`edits[2] (add_scene_event): …`). |
 
 Every edit is checked with the validator: one that would add an error is refused and changes nothing, and the message

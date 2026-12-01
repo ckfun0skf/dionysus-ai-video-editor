@@ -80,9 +80,11 @@ export interface ClipAgentApi {
   /**
    * Scene Phase 4 (#353): render stills of `project` at `ticks` like export, when the host can (WebMCP in the app), as
    * one contact sheet (`sheetWidth` px wide, each frame captioned with `labels[i]`, `marked[i]` highlighted) and each
-   * frame's brightness. `extraBlobs` are read before the media store (a temporary scene under review).
+   * frame's brightness. `extraBlobs` are read before the media store (a temporary scene under review). Scene Phase 8
+   * (#363): `image: false` measures the brightness only (tiny frames, no sheet: the text-first review); luma has the
+   * contrast (luma standard deviation) too.
    */
-  stills?(project: Project, ticks: number[], opts: { sheetWidth: number; labels: string[]; marked?: boolean[]; extraBlobs?: Record<string, Blob> }): Promise<{ image?: { data: string; mimeType: string }; luma: ({ mean: number; dark: number; bright: number } | undefined)[] }>;
+  stills?(project: Project, ticks: number[], opts: { sheetWidth: number; labels: string[]; marked?: boolean[]; extraBlobs?: Record<string, Blob>; image?: boolean }): Promise<{ image?: { data: string; mimeType: string }; luma: ({ mean: number; dark: number; bright: number; contrast?: number } | undefined)[] }>;
 }
 /** Scene Phase 4: `image` is returned to the agent with the text (a rendered contact sheet). */
 export interface ClipAgentResult { ok: boolean; changed: boolean; text: string; image?: { data: string; mimeType: string } }

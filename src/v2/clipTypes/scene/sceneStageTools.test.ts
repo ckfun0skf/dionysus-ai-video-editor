@@ -66,7 +66,11 @@ describe("Scene Phase 4 tools", () => {
     }
     await run(a, "block_action", { clipId, text: "Elder sits on the bench, looks at Hero", at: 0 });
     const second = await run(a, "check_scene", { clipId });
-    expect(second.json.problems.filter((c: { level: string }) => c.level === "warning")).toEqual([]);
+    // Phase 4's staging problems are gone; Phase 8's text-first review still names the cut to the orbit crossing the
+    // line between hero and elder (fixed by shooting the orbit from the other side).
+    const STAGING = new Set(["overlap", "out-of-frame", "occluded", "head-cut", "camera-inside", "camera-below-floor"]);
+    expect(second.json.problems.filter((c: { level: string; kind: string }) => c.level === "warning" && STAGING.has(c.kind))).toEqual([]);
+    expect(second.json.problems.map((c: { kind: string }) => c.kind)).toContain("line-cross");
     const final = await sceneOfClip(e.getState().project, a, clipId);
     expect(validateScene(final).filter((i) => i.level === "error")).toEqual([]);
     // Each edit is one undo step: undoing the last (the elder sitting) brings back the scene before it.

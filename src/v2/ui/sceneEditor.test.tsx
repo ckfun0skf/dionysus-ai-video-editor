@@ -495,6 +495,42 @@ describe("P82 scene editor: Script objects", () => {
     expect([...t.q('[data-testid="scene-templates"]').querySelectorAll("option")].map((o) => o.textContent)).toContain("Sample room (this project)");
     t.done();
   });
+  it("Scene Phase 8: Film a shot films the scene from words (asked first, one undo step) and says what it made and fixed", async () => {
+    const t = await open({ time: S });
+    await t.click([...t.el.querySelectorAll<HTMLElement>(".v2-sed-tname")].find((b) => b.textContent === "Scene")!);
+    const box = t.q('[data-testid="scene-shot"]');
+    await t.choose(t.q<HTMLSelectElement>('[data-testid="scene-shot-set"]'), "village-street");
+    const area = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Shot action"]')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "Hero walks to the lantern, turns to camera and waves."); area.dispatchEvent(new Event("input", { bubbles: true })); });
+    await t.typeIn(box.querySelector<HTMLInputElement>('input[aria-label="Shot mood"]')!, "dusk fading to night");
+    await t.typeIn(box.querySelector<HTMLInputElement>('input[aria-label="Shot seconds"]')!, "14");
+    await t.click(t.q('[data-testid="scene-shot-film"]'));
+    await t.click(t.button(/^Replace$/));
+    const w = t.work();
+    expect(w.shots?.map((s) => s.camera)).toEqual(["camera", "orbit", "close"]);
+    expect(w.events!.some((x) => x.obj === "close" && x.call === "rackFocus")).toBe(true);
+    expect(t.q('[data-testid="scene-shot-note"]').textContent).toMatch(/^Filmed: Village street at dusk/);
+    await t.undo();
+    expect(t.work().objects.some((o) => o.id === "ball")).toBe(true);
+    t.done();
+  });
+  it("Scene Phase 8: on the phone a Film tool opens the section in a sheet; a sequence is filmed after this clip", async () => {
+    const t = await open({ mobile: true });
+    await t.click(t.button(/^Film$/));
+    const box = t.q('[data-testid="scene-shot"]');
+    expect(box).toBeTruthy();
+    await t.choose(t.q<HTMLSelectElement>('[data-testid="scene-shot-set"]'), "village-street");
+    const area = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Shot sequence"]')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "Hero walks to the lantern | wide → full\nHero waves | close-up | 3s"); area.dispatchEvent(new Event("input", { bubbles: true })); });
+    await settle();
+    await t.click(t.q('[data-testid="scene-shot-sequence"]'));
+    const p = t.e.getState().project;
+    const pls = p.compositions[p.rootCompositionId].tracks.flatMap((x) => x.placements).sort((a, b) => a.startTicks - b.startTicks);
+    expect(pls).toHaveLength(3);
+    expect(pls[1].startTicks).toBe(pls[0].startTicks + pls[0].durationTicks);
+    expect(t.q('[data-testid="scene-shot-note"]').textContent).toMatch(/^Filmed 2 shots after this clip/);
+    t.done();
+  });
   it("Scene Phase 7: on the phone the scene toolbar has a Template tool that opens the section in a sheet", async () => {
     const t = await open({ mobile: true });
     await t.click(t.button(/^Template$/));
