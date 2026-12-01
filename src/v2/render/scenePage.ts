@@ -3,6 +3,8 @@ import { lookStructure } from "../domain/sceneLook";
 import { autoRig, BUILTIN_CLIPS, HUMAN_BONES, UPPER_BONES } from "../domain/sceneCharacter";
 import { glbInfoOfDataUrl } from "../domain/glb";
 import { writeManifest } from "../domain/htmlClipPackage";
+import { sceneWorldData, worldTextures } from "../domain/sceneWorld";
+import { SCENE_WORLD_JS } from "./sceneWorldPage";
 
 /**
  * The built-in runtime page of the `scene` clip type (P74, Phase 2 step 2.1; decision 1). It runs in the same
@@ -571,7 +573,7 @@ const geometry = (o) => {
     default: { const [w, h, d] = sizeOf(o, 3, [1, 1, 1]); return new THREE.BoxGeometry(w, h, d); }
   }
 };
-// Each object is one node: its shape's mesh, or (P75) a group holding its loaded GLB. "mats" are the materials its
+${SCENE_WORLD_JS}// Each object is one node: its shape's mesh, or (P75) a group holding its loaded GLB. "mats" are the materials its
 // opacity applies to, with the material's own opacity and transparency; "tint" = the shape's colour applies.
 const nodes = new Map();
 const objects = (Array.isArray(doc.objects) ? doc.objects : []).filter((o) => o && typeof o.id === "string");
@@ -585,6 +587,11 @@ for (const o of objects) {
     scene.add(mq.node);
     nodes.set(o.id, mq);
     continue;
+  }
+  // Scene Phase 5 (#354): a world piece (a scatter of a model is built when its GLB loads; until then, its shape).
+  if (WORLD[o.id] && !(WORLD[o.id].kind === "scatter" && typeof o.model === "string" && o.model)) {
+    const wp = buildWorldPiece(o);
+    if (wp) { scene.add(wp.node); nodes.set(o.id, wp); continue; }
   }
   const side = o.shape === "plane" ? THREE.DoubleSide : THREE.FrontSide;
   const spec = matSpec(o);
@@ -623,6 +630,16 @@ async function loadModels(ctx) {
     if (vrm && vrmUtils) vrmUtils.rotateVRM0(vrm); // VRM 0.x faces -z; turn it to +z like VRM 1.0 and the mannequin
     const root = vrm ? vrm.scene : gltf.scene || (gltf.scenes && gltf.scenes[0]);
     if (!root) continue;
+    // Scene Phase 5 (#354): a scatter of this model: its meshes as instanced copies.
+    if (o.scatter && WORLD[o.id] && WORLD[o.id].kind === "scatter") {
+      let wp = null;
+      try { wp = buildScatter(o, WORLD[o.id], scatterSourcesOf(o, root)); } catch (err) { console.error(o.id, err); }
+      if (!wp) continue;
+      const old = nodes.get(o.id);
+      scene.remove(old.node); if (old.node.geometry) old.node.geometry.dispose(); if (old.node.material) old.node.material.dispose();
+      scene.add(wp.node); nodes.set(o.id, wp);
+      continue;
+    }
     const group = new THREE.Group(); group.rotation.order = "XYZ";
     const inner = new THREE.Group(); inner.add(root); group.add(inner);
     if (typeof o.size === "number" && o.size > 0) {
@@ -788,6 +805,7 @@ function applyObject(n, o, t) {
   if (n.parts) for (const [name, x] of n.parts) x.n.visible = o.nodes && name in o.nodes ? !!o.nodes[name] : x.visible;
   if (n.script) { runScript(n, t); fadeTree(n.script.obj, o.opacity); }
   if (n.char && o.character) poseCharacter(n, o.character);
+  if (n.scatter || n.water || n.particles) updateWorldPiece(n);
 }
 ${SCENE_CHARACTER_JS}
 `;
@@ -882,7 +900,7 @@ function renderPost(s, rw, rh, ss, t) {
 }
 `;
 const SCENE_CLIP_JS = `dionysus.clip({
-  init: async (ctx) => { await loadModels(ctx); await loadScripts(ctx); await loadAnimations(ctx); await loadLook(ctx); await initPost(); },
+  init: async (ctx) => { await loadModels(ctx); await loadWorld(ctx); await loadScripts(ctx); await loadAnimations(ctx); await loadLook(ctx); await initPost(); },
   render(t, ctx) {
     const s = ctx.inputs && ctx.inputs.scene;
     if (!s) return;
@@ -898,6 +916,7 @@ const SCENE_CLIP_JS = `dionysus.clip({
     camera.lookAt(s.camera.target[0], s.camera.target[1], s.camera.target[2]);
     camera.updateProjectionMatrix();
     const time = typeof s.t === "number" ? s.t : t;
+    worldFrame = { s, cam: camera };
     for (const o of s.objects) { const n = nodes.get(o.id); if (n) applyObject(n, o, time); }
     applyHolds(s.objects);
     if (post) renderPost(s, rw, rh, ss, time);
@@ -920,13 +939,13 @@ export function scenePage(doc: SceneDoc | undefined): string {
 <html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block;width:100%;height:100%}</style></head>
 <body><canvas id="c"></canvas>
 <script type="application/json" id="dionysus-scene">${json}</script>
-${characterDataTag(doc)}<script type="module">
+${characterDataTag(doc)}${worldDataTag(doc)}<script type="module">
 ${SCENE_RUNTIME_JS}</script></body></html>
 `;
-  const { models, scripts, look, environment, animations, vrm } = sceneFileUse(rest);
-  if (!models && !scripts && !look && !environment && !animations) return page;
+  const { models, scripts, look, environment, animations, vrm, textures } = sceneFileUse(rest);
+  if (!models && !scripts && !look && !environment && !animations && !textures) return page;
   const used = files && typeof files === "object" ? Object.fromEntries(Object.entries(files).filter(([, d]) => typeof d === "string")) : {};
-  return writeManifest(page, { libs: ["three", ...(models || animations ? ["three-gltf"] : []), ...(vrm ? ["three-vrm"] : []), ...(look ? ["three-look"] : [])], files: models || scripts || environment || animations ? used : {} });
+  return writeManifest(page, { libs: ["three", ...(models || animations ? ["three-gltf"] : []), ...(vrm ? ["three-vrm"] : []), ...(look ? ["three-look"] : [])], files: models || scripts || environment || animations || textures ? used : {} });
 }
 
 /**
@@ -934,7 +953,7 @@ ${SCENE_RUNTIME_JS}</script></body></html>
  * (#350): `look` = it needs the vendored look addons (post-processing, sky, or an .hdr environment), `environment` =
  * it has an environment map file.
  */
-export function sceneFileUse(doc: Pick<SceneDoc, "objects"> & { world?: SceneDoc["world"]; animations?: SceneDoc["animations"] }): { models: boolean; scripts: boolean; look: boolean; environment: boolean; animations: boolean; vrm: boolean } {
+export function sceneFileUse(doc: Pick<SceneDoc, "objects"> & { world?: SceneDoc["world"]; animations?: SceneDoc["animations"] }): { models: boolean; scripts: boolean; look: boolean; environment: boolean; animations: boolean; vrm: boolean; textures: boolean } {
   const list = Array.isArray(doc.objects) ? doc.objects : [];
   const w = doc.world && typeof doc.world === "object" ? doc.world : {};
   const env = w.environment && typeof w.environment === "object" && typeof w.environment.file === "string" ? w.environment.file : "";
@@ -947,6 +966,8 @@ export function sceneFileUse(doc: Pick<SceneDoc, "objects"> & { world?: SceneDoc
     // Scene Phase 2 (#351): library clips (GLTFLoader and their files) and VRM characters (three-vrm).
     animations: isObj(doc.animations) && Object.keys(doc.animations as object).length > 0,
     vrm: list.some((o) => o && isObj(o.character) && typeof o.model === "string" && /\.vrm$/i.test(o.model)),
+    // Scene Phase 5 (#354): terrain layer textures (the files).
+    textures: worldTextures({ objects: list }).length > 0,
   };
 }
 
@@ -968,7 +989,9 @@ export function scenePageKey(doc: SceneDoc | undefined): string {
   // Scene Phase 1 (#350): which look parts the page builds (materials, post passes, fog type, sky, environment).
   const look = lookStructure(doc.world, doc.objects);
   const anims = doc.animations && typeof doc.animations === "object" ? doc.animations : null;
-  const key = JSON.stringify([lights ?? null, objects, files, look, anims]);
+  // Scene Phase 5 (#354): the world pieces as placed (scatter copies move when the objects they avoid move).
+  const world = sceneWorldData(doc);
+  const key = JSON.stringify([lights ?? null, objects, files, look, anims, ...(world ? [hashText(JSON.stringify(world))] : [])]);
   pageKeys.set(doc, key);
   return key;
 }
@@ -992,6 +1015,14 @@ export function characterDataTag(doc: SceneDoc | undefined): string {
   const libraryRigs = Object.fromEntries(Object.entries(lib).filter(([, a]) => a && typeof a.file === "string").map(([n, a]) => [n, rigOf(a.rig, a.file)]));
   const data = { clips: BUILTIN_CLIPS, bones: HUMAN_BONES, upper: UPPER_BONES, rigs, libraryRigs };
   return `<script type="application/json" id="dionysus-character">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>\n`;
+}
+/**
+ * Scene Phase 5 (#354): the world pieces' data the page reads (domain/sceneWorld.ts sceneWorldData): terrain grids,
+ * scatter copies, water shapes and particle settings by object id. Only scenes with world pieces get it.
+ */
+export function worldDataTag(doc: SceneDoc | undefined): string {
+  const data = sceneWorldData(doc);
+  return data ? `<script type="application/json" id="dionysus-world">${JSON.stringify(data).replace(/</g, "\u003c")}</script>\n` : "";
 }
 /** FNV-1a over the text (32-bit, hex). */
 function hashText(s: string): string {

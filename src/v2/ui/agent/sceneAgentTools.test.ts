@@ -13,8 +13,8 @@ import { agentStore, ALL_AGENT_TOOLS, registerAgentTools, type ToolResponse } fr
 import { runTimelineTool } from "./timelineTools";
 import { resetSceneAgentSession } from "../../clipTypes/scene/agent";
 
-const SCENE_TOOLS = ["create_scene_clip", "get_scene", "list_scene_objects", "add_scene_object", "set_scene_object", "remove_scene_object", "add_scene_event", "update_scene_event", "retime_scene_event", "remove_scene_event", "set_scene_world", "set_scene_light", "set_scene_script", "set_scene_animation", "set_scene_camera", "set_scene_shots", "apply_scene_edits", "stage_scene", "block_action", "set_mood", "apply_scene_preset", "list_scene_presets", "check_scene", "review_scene", "draft_scene_from_shot"];
-const READ_ONLY = new Set(["get_scene", "list_scene_objects", "list_scene_presets", "check_scene", "review_scene"]);
+const SCENE_TOOLS = ["create_scene_clip", "get_scene", "list_scene_objects", "add_scene_object", "set_scene_object", "remove_scene_object", "add_scene_event", "update_scene_event", "retime_scene_event", "remove_scene_event", "set_scene_world", "set_scene_light", "set_scene_script", "set_scene_animation", "set_scene_camera", "set_scene_shots", "apply_scene_edits", "stage_scene", "block_action", "set_mood", "apply_scene_preset", "build_world", "list_scene_library", "set_scene_library", "list_scene_presets", "check_scene", "review_scene", "draft_scene_from_shot"];
+const READ_ONLY = new Set(["get_scene", "list_scene_objects", "list_scene_library", "list_scene_presets", "check_scene", "review_scene"]);
 
 const readBlob = (b: Blob) => new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsText(b); });
 const memBlobs = (): BlobStore & { m: Map<string, Blob> } => {

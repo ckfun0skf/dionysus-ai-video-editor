@@ -16,6 +16,7 @@ import {
   activeCameraAt, agentMedia, applySceneEdits, applySceneTool, board, checkScene, clipVersion, draftSceneFromShot, findPlacement, isSceneEditTool, lumaVerdict, mergeSceneDraft,
   newId, newSceneFromInput, ops, parseScene, presetSummary, reviewTimes, SCENE_MIME, SCENE_PALETTES, SCENE_POST_PRESETS, SCENE_PRESETS, sceneCameraDefs, sceneForAgent,
   sceneMediaRef, sceneObjectsForAgent, secondsToTicks, SET_PIECES, setSceneShots, STAGE_SPOTS, ticksToSeconds, TIMES_OF_DAY, timelineReview, validateScene, versionOfPlacement,
+  emptyScene, sceneCredits, sceneLibrary, WORLD_RECIPES,
   type AssetVersion, type Placement, type Project, type SceneCheck, type SceneDoc, type StageBrief,
 } from "../../domain";
 import type { ClipAgentApi, ClipAgentResult } from "../types";
@@ -42,7 +43,7 @@ function bytesToDataUrl(bytes: Uint8Array, mime: string): string {
  * localhost / 127.0.0.1 / [::1], or this site; data: URLs go in "dataUrl"), fetched without credentials; the bytes must
  * be a binary glTF (.glb). Other inputs pass through.
  */
-async function resolveFile(file: unknown): Promise<unknown | { error: string }> {
+async function resolveFile(file: unknown, images = false): Promise<unknown | { error: string }> {
   if (!file || typeof file !== "object" || Array.isArray(file)) return file;
   const f = file as Record<string, unknown>;
   if (typeof f.url !== "string") return file;
@@ -51,12 +52,16 @@ async function resolveFile(file: unknown): Promise<unknown | { error: string }> 
   if (!ok.ok) return { error: `"file.url": ${ok.error}` };
   let name = typeof f.name === "string" && f.name ? f.name : "";
   if (!name) { try { name = decodeURIComponent(new URL(ok.url).pathname.split("/").pop() ?? ""); } catch { name = ""; } }
-  if (!/\.(glb|vrm)$/i.test(name)) return { error: `"file": the model needs a .glb (or .vrm) name; give "name" (e.g. "robot.glb")${name ? ` — "${name}" is not one` : ""}.` };
+  // Scene Phase 5 (#354): the asset library also takes images (terrain layer textures, HDRIs / skies).
+  const IMG: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", hdr: "application/octet-stream" };
+  const img = images ? IMG[(/\.([a-z]+)$/i.exec(name)?.[1] ?? "").toLowerCase()] : undefined;
+  if (!img && !/\.(glb|vrm)$/i.test(name)) return { error: `"file": the model needs a .glb (or .vrm) name; give "name" (e.g. "robot.glb")${name ? ` — "${name}" is not one` : ""}.` };
   let res: Response;
   try { res = await fetch(ok.url, { credentials: "omit" }); } catch (e) { return { error: `Couldn't fetch ${ok.url.slice(0, 120)}: ${(e as Error).message || "network error"} (the server must allow this site with CORS).` }; }
   if (!res.ok) return { error: `Couldn't fetch ${ok.url.slice(0, 120)}: HTTP ${res.status}.` };
   const bytes = new Uint8Array(await res.arrayBuffer());
   if (bytes.length > MAX_GLB_BYTES) return { error: `${name} is ${Math.round(bytes.length / 1048576)} MB; the limit is ${MAX_GLB_BYTES / 1048576} MB.` };
+  if (img) return { name, dataUrl: bytesToDataUrl(bytes, img) };
   if (bytes.length < 12 || String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) !== "glTF") return { error: `${name} is not a binary glTF (.glb) file.` };
   return { name, dataUrl: bytesToDataUrl(bytes, "model/gltf-binary") };
 }
@@ -64,7 +69,7 @@ async function resolveFile(file: unknown): Promise<unknown | { error: string }> 
 async function withFiles(name: string, a: Record<string, unknown>): Promise<Record<string, unknown> | { error: string }> {
   const one = async (x: Record<string, unknown>, where: string) => {
     if (x.file === undefined) return x;
-    const f = await resolveFile(x.file);
+    const f = await resolveFile(x.file, name === "set_scene_library" || x.tool === "set_scene_library");
     if (f && typeof f === "object" && "error" in (f as object)) return { error: `${where}${(f as { error: string }).error}` };
     return { ...x, file: f };
   };
@@ -212,6 +217,11 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
     }) };
   }
   if (name === "draft_scene_from_shot") return draftFromShot(a, api, blobs);
+  // Scene Phase 5 (#354): the asset library (the starter pack and CC0 sources need no clip).
+  if (name === "list_scene_library" && (a.clipId === undefined || a.clipId === "")) {
+    const lib = sceneLibrary(emptyScene());
+    return { ok: true, changed: false, text: json({ starter: lib.starter.map(({ inScene: _x, ...s }) => (void _x, s)), sources: lib.sources, recipes: WORLD_RECIPES }) };
+  }
 
   const clipId = typeof a.clipId === "string" ? a.clipId : "";
   const p = api.project();
@@ -231,6 +241,7 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
   if (name === "get_scene") {
     return { ok: true, changed: false, text: json({ clipId, assetId: asset.id, version: versionInfo, clipSec: { start: ticksToSeconds(pl.startTicks), length: ticksToSeconds(pl.durationTicks), sceneFrom: ticksToSeconds(pl.sourceInTicks) }, scene: sceneForAgent(doc), problems: validateScene(doc) }) };
   }
+  if (name === "list_scene_library") return { ok: true, changed: false, text: json({ clipId, ...sceneLibrary(doc), recipes: WORLD_RECIPES, credits: sceneCredits(doc) }) };
   if (name === "list_scene_objects") return { ok: true, changed: false, text: json({ clipId, version: versionInfo, ...sceneObjectsForAgent(doc) }) };
   if (name === "check_scene" || name === "review_scene") {
     const camera = typeof a.camera === "string" && a.camera ? a.camera : undefined;

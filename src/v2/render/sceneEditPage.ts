@@ -1,6 +1,6 @@
 import type { SceneDoc } from "../domain/scene";
 import { writeManifest } from "../domain/htmlClipPackage";
-import { characterDataTag, SCENE_BUILD_JS, sceneFileUse, scenePageKey } from "./scenePage";
+import { characterDataTag, SCENE_BUILD_JS, sceneFileUse, scenePageKey, worldDataTag } from "./scenePage";
 
 /**
  * P81a: the scene editor's Edit view page. A second instance of the scene clip's page (render/scenePage.ts: the same
@@ -104,6 +104,7 @@ function apply(s) {
   if (!(dragging && tc.object === rig)) rig.position.fromArray(s.camera.position);
   if (!(dragging && tc.object === aim)) aim.position.fromArray(s.camera.target);
   shot.fov = s.camera.fov; shot.aspect = opts.aspect || 16 / 9; syncRig();
+  worldFrame = { s, cam: null }; // Scene Phase 5 (#354): world pieces animate; no distance culling in the Edit view
   for (const o of s.objects) {
     const n = nodes.get(o.id); if (!n) continue;
     if (dragging && n.node === tc.object) continue;
@@ -173,6 +174,7 @@ addEventListener("message", (e) => {
 // P82: script problems go to the editor (shown with the object's Problems).
 reportScript = () => post({ type: "scene-edit:script-issues", issues: scriptIssues.slice() });
 try { await loadModels(dionysus.ctx); } catch (err) { console.error(err); }
+try { await loadWorld(dionysus.ctx); } catch (err) { console.error(err); }
 try { await loadScripts(dionysus.ctx); } catch (err) { console.error(err); }
 try { await loadAnimations(dionysus.ctx); } catch (err) { console.error(err); }
 try { await loadLook(dionysus.ctx); } catch (err) { console.error(err); }
@@ -205,10 +207,10 @@ export function sceneEditPage(doc: SceneDoc | undefined): string {
 <html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}</style></head>
 <body><canvas id="c" tabindex="0"></canvas>
 <script type="application/json" id="dionysus-scene">${json}</script>
-${characterDataTag(doc)}<script type="module">
+${characterDataTag(doc)}${worldDataTag(doc)}<script type="module">
 ${SCENE_BUILD_JS}${SCENE_EDIT_JS}</script></body></html>
 `;
-  const { models, scripts, look, environment, animations, vrm } = sceneFileUse(rest);
+  const { models, scripts, look, environment, animations, vrm, textures } = sceneFileUse(rest);
   const used = files && typeof files === "object" ? Object.fromEntries(Object.entries(files).filter(([, d]) => typeof d === "string")) : {};
-  return writeManifest(page, { libs: ["three", "three-orbit", "three-transform", ...(models || animations ? ["three-gltf"] : []), ...(vrm ? ["three-vrm"] : []), ...(look ? ["three-look"] : [])], files: models || scripts || environment || animations ? used : {} });
+  return writeManifest(page, { libs: ["three", "three-orbit", "three-transform", ...(models || animations ? ["three-gltf"] : []), ...(vrm ? ["three-vrm"] : []), ...(look ? ["three-look"] : [])], files: models || scripts || environment || animations || textures ? used : {} });
 }

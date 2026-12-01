@@ -22,6 +22,9 @@ import {
   type SceneDoc, type SceneEvent, type SceneLight, type SceneObject, type SceneShape, type SceneState, type Vec3,
 } from "./scene";
 import { addSceneCamera, freeObjectId, roundSec, setSceneShots, updateSceneCamera } from "./sceneEdit";
+import { terrainAt, worldKindOf } from "./sceneWorld";
+import { glbSizeOfDataUrl } from "./glb";
+import { addWorldPiece, worldRecipe, WORLD_RECIPES } from "./sceneWorldEdit";
 import { focalToFov, framePose, SHOT_ANGLES, SHOT_HEIGHTS, SHOT_SIZES, type SceneShotAngle, type SceneShotHeight, type SceneShotSize } from "./sceneCamera";
 import { floorPath, walkProfile } from "./sceneCharacter";
 import { scriptDataUrl } from "./sceneScriptCode";
@@ -391,7 +394,7 @@ export const STAGE_SPOTS = ["center", "left", "right", "back", "front", "back-le
 export type StageSpot = (typeof STAGE_SPOTS)[number];
 export type StageSide = "left" | "right" | "front" | "back";
 export type StagePlace = Vec3 | StageSpot | { near: string; side?: StageSide; distance?: number } | { x?: number; z?: number };
-export interface StageSetPiece { id?: string; kind: string; name?: string; at?: StagePlace; facing?: number | string; size?: number | number[]; color?: string; model?: string }
+export interface StageSetPiece { id?: string; kind: string; name?: string; at?: StagePlace; facing?: number | string; size?: number | number[]; color?: string; model?: string; /** Scene Phase 5 world kinds: the model to scatter (starter id or file), its fields and seed. */ asset?: string; spec?: Record<string, unknown>; seed?: number }
 export interface StageCharacter { id?: string; name?: string; at?: StagePlace; facing?: number | string; body?: Record<string, unknown>; model?: string; height?: number }
 export interface StageCamera { id?: string; name?: string; subject?: string; shot?: SceneShotSize; angle?: SceneShotAngle; height?: SceneShotHeight; focalLength?: number; at?: number }
 export interface StageBrief {
@@ -412,10 +415,18 @@ const SPOT_XZ: Record<StageSpot, [number, number]> = {
 interface Foot { id: string; x: number; z: number; hx: number; hz: number; y0: number; y1: number; flat: boolean; attach: boolean; character: boolean }
 const isCharacterObj = (o: SceneObject) => isObj(o.character);
 /** Half extents [x, y, z] of an object's shape before rotation, and the y offset of its centre from `position`. */
-export function shapeExtent(o: SceneObject): { half: Vec3; cy: number } | undefined {
+export function shapeExtent(o: SceneObject, files?: SceneDoc["files"]): { half: Vec3; cy: number } | undefined {
   if (isCharacterObj(o)) { const h = characterHeight(o); return { half: [0.25, h / 2, 0.2], cy: h / 2 }; }
-  if (o.script) return undefined;
-  if (typeof o.model === "string") { const s = num(o.size) ? o.size : 1.6; return { half: [s / 2, s / 2, s / 2], cy: s / 2 }; }
+  // Scene Phase 5 (#354): world pieces (terrain, scatter, water, particles) are not solid set pieces.
+  if (o.script || worldKindOf(o)) return undefined;
+  if (typeof o.model === "string") {
+    const s = num(o.size) ? o.size : 1.6;
+    // Scene Phase 5 (#354): the model's own proportions (fitted so its largest side is size) when its GLB is readable.
+    const url = files && typeof files[o.model] === "string" ? files[o.model] : undefined;
+    const g = url && num(o.size) ? glbSizeOfDataUrl(url) : undefined;
+    if (g) { const k = s / Math.max(g[0], g[1], g[2], 1e-6); return { half: [g[0] * k / 2, g[1] * k / 2, g[2] * k / 2], cy: g[1] * k / 2 }; }
+    return { half: [s / 2, s / 2, s / 2], cy: s / 2 };
+  }
   const s = o.size, arr = (n: number, d: number[]) => (num(s) ? Array(n).fill(s) : Array.isArray(s) && s.length ? (s.length === 1 ? Array(n).fill(s[0]) : s) : d) as number[];
   switch (o.shape) {
     case "sphere": { const [r] = arr(1, [0.5]); return { half: [r, r, r], cy: 0 }; }
@@ -438,8 +449,8 @@ function rotate(v: Vec3, rot: Vec3): Vec3 {
 }
 
 /** An object's world-axis box at a state: min and max corners (undefined for Script objects). */
-export function objectBox(o: SceneObject, st: { position: Vec3; rotation: Vec3; scale: Vec3 }): { min: Vec3; max: Vec3 } | undefined {
-  const ext = shapeExtent(o);
+export function objectBox(o: SceneObject, st: { position: Vec3; rotation: Vec3; scale: Vec3 }, files?: SceneDoc["files"]): { min: Vec3; max: Vec3 } | undefined {
+  const ext = shapeExtent(o, files);
   if (!ext) return undefined;
   const h: Vec3 = [ext.half[0] * Math.abs(st.scale[0]), ext.half[1] * Math.abs(st.scale[1]), ext.half[2] * Math.abs(st.scale[2])];
   // Characters and models stand on their position; rotation about their base is about y only for the check.
@@ -455,10 +466,10 @@ export function objectBox(o: SceneObject, st: { position: Vec3; rotation: Vec3; 
   return { min, max };
 }
 
-function footOf(o: SceneObject): Foot | undefined {
+function footOf(o: SceneObject, files?: SceneDoc["files"]): Foot | undefined {
   const st = { position: isVec3(o.position) ? o.position : [0, 0, 0] as Vec3, rotation: isVec3(o.rotation) ? o.rotation : [0, 0, 0] as Vec3, scale: (num(o.scale) ? [o.scale, o.scale, o.scale] : isVec3(o.scale) ? o.scale : [1, 1, 1]) as Vec3 };
   if (o.shape === "plane" && !o.model && !isCharacterObj(o)) return undefined;
-  const b = objectBox(o, st);
+  const b = objectBox(o, st, files);
   if (!b) return undefined;
   const hx = (b.max[0] - b.min[0]) / 2, hz = (b.max[2] - b.min[2]) / 2;
   return { id: o.id, x: (b.max[0] + b.min[0]) / 2, z: (b.max[2] + b.min[2]) / 2, hx, hz, y0: b.min[1], y1: b.max[1], flat: b.max[1] - b.min[1] < 0.1, attach: Math.min(hx, hz) < 0.06, character: isCharacterObj(o) };
@@ -467,7 +478,7 @@ function footOf(o: SceneObject): Foot | undefined {
 /** Group footprints of multi-part pieces ("house" + "house-roof") by the base id. */
 function feetOf(doc: SceneDoc): Foot[] {
   const out: Foot[] = [];
-  for (const o of objectsOf(doc)) { const f = footOf(o); if (f) out.push(f); }
+  for (const o of objectsOf(doc)) { const f = footOf(o, doc.files); if (f) out.push(f); }
   return out;
 }
 
@@ -545,8 +556,11 @@ export function stageScene(doc: SceneDoc, brief: StageBrief, opts: { replace?: b
   if (num(brief.durationSec) && brief.durationSec > 0) d.durationSec = brief.durationSec;
   const has = (id: string) => objectsOf(d).some((o) => o.id === id);
   const drop = (id: string) => { d = { ...d, objects: objectsOf(d).filter((o) => o.id !== id && !o.id.startsWith(`${id}-`) ) }; };
+  // Scene Phase 5 (#354): world kinds in "set" (terrain, forest, grass, stream, fireflies…) — a terrain is the ground.
+  const worldSet = (Array.isArray(brief.set) ? brief.set : []).map((p, i) => ({ p, i })).filter(({ p }) => isPlain(p) && !setPieceKind(String(p.kind)) && worldRecipe(p.kind));
+  const hasTerrain = worldSet.some(({ p }) => worldRecipe(p.kind) === "terrain") || objectsOf(d).some((o) => isObj(o.terrain));
   // Ground
-  if (brief.stage?.ground !== false && !objectsOf(d).some((o) => o.shape === "plane" && (o.id === "ground" || (isVec3(o.rotation) && Math.abs(o.rotation[0] + 90) < 1)))) {
+  if (brief.stage?.ground !== false && !hasTerrain && !objectsOf(d).some((o) => o.shape === "plane" && (o.id === "ground" || (isVec3(o.rotation) && Math.abs(o.rotation[0] + 90) < 1)))) {
     const g: SceneObject = { id: freeObjectId(d, "ground"), shape: "plane", size: [Math.max(40, W * 4), Math.max(40, Dp * 5)], color: typeof brief.stage?.ground === "string" ? brief.stage.ground : "#5f7a4a", rotation: [-90, 0, 0], ...(style === "toon" ? { material: { type: "toon", steps: 3 } } : {}) };
     d = { ...d, objects: [g, ...objectsOf(d)] }; report.added.push(g.id);
   }
@@ -562,10 +576,11 @@ export function stageScene(doc: SceneDoc, brief: StageBrief, opts: { replace?: b
   const deferred = order.filter(({ p }) => isPlain(p) && SET_PIECES[setPieceKind(String(p.kind)) ?? ""]?.attach);
   let n = 0;
   for (const { p, i } of [...order.filter((x) => !deferred.includes(x)), ...deferred]) {
+    if (worldSet.some((w) => w.i === i)) continue;
     if (!isPlain(p) || typeof p.kind !== "string") return { error: `set[${i}]: give "kind" (${Object.keys(SET_PIECES).join(", ")}, a shape ${["box", "sphere", "cylinder", "cone", "torus"].join(" | ")}, or "model" with "model": a file in the scene).` };
     const kindId = setPieceKind(p.kind);
     const shape = (["box", "sphere", "cylinder", "cone", "torus"] as string[]).includes(p.kind) ? p.kind as SceneShape : undefined;
-    if (!kindId && !shape && p.kind !== "model") return { error: `set[${i}]: unknown kind "${p.kind}". Kinds: ${Object.keys(SET_PIECES).join(", ")}; shapes box, sphere, cylinder, cone, torus; or "model".` };
+    if (!kindId && !shape && p.kind !== "model") return { error: `set[${i}]: unknown kind "${p.kind}". Kinds: ${Object.keys(SET_PIECES).join(", ")}; world: ${WORLD_RECIPES.join(", ")}; shapes box, sphere, cylinder, cone, torus; or "model".` };
     if (p.kind === "model" && !(typeof p.model === "string" && isObj(d.files) && typeof d.files[p.model] === "string")) return { error: `set[${i}]: "model" must name a file in the scene. Files: ${Object.keys(d.files ?? {}).join(", ") || "none (add one with add_scene_object file first)"}.` };
     const id = typeof p.id === "string" && p.id ? p.id : freeObjectId(d, kindId ?? shape ?? (p.model ? String(p.model).replace(/\.(glb|vrm)$/i, "") : "model"));
     if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(id) || id === SCENE_CAMERA) return { error: `set[${i}]: "id" must start with a letter (letters, digits, - and _), not "camera".` };
@@ -603,6 +618,16 @@ export function stageScene(doc: SceneDoc, brief: StageBrief, opts: { replace?: b
         report.notes.push(`${id} lights the scene with point light "${lid}".`);
       }
     }
+  }
+  // World pieces after the set (scatters avoid what is placed; placement is computed when drawn, so order is free).
+  for (const { p, i } of worldSet) {
+    const s = p as StageSetPiece & { asset?: string; spec?: Record<string, unknown>; seed?: number };
+    const id = typeof s.id === "string" && s.id ? s.id : undefined;
+    if (id && has(id)) { if (!opts.replace) { report.kept.push(id); continue; } drop(id); }
+    const at = Array.isArray(s.at) ? s.at : isObj(s.at) && (num((s.at as { x?: number }).x) || num((s.at as { z?: number }).z)) ? [num((s.at as { x?: number }).x) ? (s.at as { x: number }).x : 0, num((s.at as { z?: number }).z) ? (s.at as { z: number }).z : 0] as [number, number] : undefined;
+    const r = addWorldPiece(d, s.kind, { id, name: s.name, at: at as [number, number] | undefined, stage: { width: W, depth: Dp }, asset: s.asset ?? (typeof s.model === "string" ? s.model : undefined), seed: s.seed, spec: isObj(s.spec) ? s.spec : undefined, ...(style === "standard" ? { props: { material: undefined } } : {}) });
+    if ("error" in r) return { error: `set[${i}]: ${r.error}` };
+    d = r.doc; report.added.push(...r.ids); report.notes.push(...r.notes);
   }
   // Characters
   const chars = Array.isArray(brief.characters) ? brief.characters : [];
@@ -649,7 +674,7 @@ export function stageScene(doc: SceneDoc, brief: StageBrief, opts: { replace?: b
       const s = objectsOf(d).find((o) => o.id === c.subject);
       if (!s) return { error: `cameras[${i}].subject: no object "${c.subject}". Objects: ${objectsOf(d).map((o) => o.id).join(", ")}.` };
       const p = isVec3(s.position) ? s.position : [0, 0, 0] as Vec3;
-      const ext = shapeExtent(s), hgt = isCharacterObj(s) ? characterHeight(s) : ext ? ext.half[1] * 2 : 1;
+      const ext = shapeExtent(s, d.files), hgt = isCharacterObj(s) ? characterHeight(s) : ext ? ext.half[1] * 2 : 1;
       const base: Vec3 = isCharacterObj(s) || typeof s.model === "string" ? p : [p[0], p[1] - (ext?.half[1] ?? 0), p[2]];
       pose = framePose(base, hgt, isVec3(s.rotation) ? s.rotation[1] : 0, fov, c.shot ?? "medium", c.angle ?? "front", c.height ?? "eye");
     } else pose = wideView(d, fov);
@@ -848,7 +873,7 @@ function approachPoint(doc: SceneDoc, from: Vec3, target: string | Vec3, t: numb
   const st = stateAt(doc, t);
   const o = objectsOf(doc).find((x) => x.id === target), s = st.objects.find((x) => x.id === target);
   if (!o || !s) return undefined;
-  const box = objectBox(o, s);
+  const box = objectBox(o, s, doc.files);
   const c: [number, number] = box ? [(box.min[0] + box.max[0]) / 2, (box.min[2] + box.max[2]) / 2] : [s.position[0], s.position[2]];
   const hx = box ? (box.max[0] - box.min[0]) / 2 : 0.3, hz = box ? (box.max[2] - box.min[2]) / 2 : 0.3;
   const gap = isCharacterObj(o) ? 0.6 : 0.45;
@@ -1070,7 +1095,7 @@ export function checkScene(doc: SceneDoc, opts: { times?: number[]; aspect?: num
       const o = byId.get(s.id);
       if (!o || !s.visible || s.opacity <= 0.02 || s.held) continue;
       if (o.shape === "plane" && !o.model && !isCharacterObj(o)) continue;
-      const b = objectBox(o, s);
+      const b = objectBox(o, s, doc.files);
       if (b) boxes.push({ id: s.id, o, ...b });
     }
     // Overlaps
@@ -1095,7 +1120,9 @@ export function checkScene(doc: SceneDoc, opts: { times?: number[]; aspect?: num
       if (cp[0] > b.min[0] + 0.02 && cp[0] < b.max[0] - 0.02 && cp[1] > b.min[1] + 0.02 && cp[1] < b.max[1] - 0.02 && cp[2] > b.min[2] + 0.02 && cp[2] < b.max[2] - 0.02)
         push({ kind: "camera-inside", level: "warning", at: t, camera: camId, objects: [b.id], message: `Camera ${camId} is inside ${b.id} at ${t}s.`, fix: `Move ${camId} out of ${b.id} or move ${b.id}.` }, `inside|${camId}|${b.id}`);
     }
-    if (hasFloor && cp[1] < 0.05) push({ kind: "camera-below-floor", level: "warning", at: t, camera: camId, message: `Camera ${camId} is below the floor at ${t}s (y = ${r3(cp[1])}).`, fix: "Raise the camera above y = 0.1." }, `floor|${camId}`);
+    const ground = terrainAt(doc, cp[0], cp[2]);
+    if (ground && cp[1] < ground.y + 0.05) push({ kind: "camera-below-floor", level: "warning", at: t, camera: camId, message: `Camera ${camId} is under the terrain at ${t}s (y = ${r3(cp[1])}, ground ${r3(ground.y)}).`, fix: `Raise the camera above y = ${r3(ground.y + 0.2)}.` }, `floor|${camId}`);
+    else if (hasFloor && cp[1] < 0.05) push({ kind: "camera-below-floor", level: "warning", at: t, camera: camId, message: `Camera ${camId} is below the floor at ${t}s (y = ${r3(cp[1])}).`, fix: "Raise the camera above y = 0.1." }, `floor|${camId}`);
     // Characters in frame: the camera's subjects (what it frames, follows, orbits or focuses on), or every character
     // when the frame shows none of them.
     const subjects = cameraSubjects(doc, camId, t);
