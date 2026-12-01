@@ -428,6 +428,90 @@ ended its walk against the house wall, so the walk now ends in the street; the e
 [Before](benchmark/phase4-before.jpg) (the first draft: cameras behind the hero, night too dark) and
 [after](benchmark/phase4-after.jpg) the corrections.
 
+## World building (Scene Phase 5, #354)
+
+Phase 5 adds optional fields only; a scene without them renders exactly as before. An object becomes a **world piece**
+with one of `terrain`, `scatter`, `water` or `particles` (not with `script` or `character`; only a scatter may have a
+`model`). Its base properties and events (position, visible, opacity …) work as for any object, so fireflies can fade in
+with an `opacity` event. Everything is placed by the pure domain (`src/v2/domain/sceneWorld.ts`) from the scene alone —
+terrain heights and layer weights, scatter copies, water centre lines — and handed to the page, and every animated
+value (wind sway, ripples, particles) is a function of `t`: preview, seek and export give the same frame.
+
+```json
+{
+  "world": { "wind": { "strength": 1.2, "speed": 1, "direction": 20 } },
+  "objects": [
+    { "id": "terrain", "material": { "type": "toon", "steps": 3 }, "terrain": {
+      "size": [70, 60], "height": 1.6, "rim": 7, "noise": { "scale": 9, "seed": 3 },
+      "flat": [{ "at": [0, 0], "size": [16, 9], "height": 0, "blend": 4 }],
+      "layers": [{ "color": "#6a9446" }, { "color": "#8c8478", "slope": [28, 90] }, { "color": "#93b05a", "height": [3, 99] },
+                 { "color": "#a08a66", "paint": [{ "at": [4, 3], "radius": 1.5 }] }] } },
+    { "id": "forest", "model": "pine.glb", "size": 4.6, "scatter": { "count": 90, "area": [56, 40], "spacing": 2.6,
+      "scale": [0.75, 1.35], "wind": 0.35, "exclude": [{ "at": [0, 0], "size": [16, 8] }], "lod": { "distance": 140 } } },
+    { "id": "grass", "model": "grass.glb", "size": 0.45, "scatter": { "count": 4000, "area": [34, 21], "wind": 1.2, "vary": 0.25 } },
+    { "id": "stream", "position": [0, 0.04, 4.4], "water": { "path": [[-24, 0.6], [-7, -0.4], [6, 0.5], [24, -0.3]], "width": 1.8 } },
+    { "id": "fireflies", "opacity": 0, "particles": { "preset": "fireflies", "area": [14, 2.4, 8] } }
+  ],
+  "library": { "pine.glb": { "title": "Pine tree", "author": "Dionysus", "license": "CC0-1.0", "pack": "Dionysus starter pack" } }
+}
+```
+
+**`terrain`** — ground. `size` (number or `[w, d]`, default 40) centred on the object's position (a terrain doesn't
+turn or scale), `resolution` (8–256 segments, default 64), `height` (hill height, default 2) from seeded fractal noise
+`noise { scale (feature size, default 12), octaves (1–6), seed }` or a `heights` grid (rows back to front, values 0–1 ×
+`height`), `rim` (extra height rising to the edges, to hide the horizon), `flat` areas (`{ at: [x, z], radius |
+size: [w, d], rotation?, height?, blend? }`, world coordinates) and `flatUnder` (default true: the ground is flat
+under the scene's other objects, at the height they stand on). Water carves its bed (`water.depth`). `layers` (up to 4):
+the first covers everything; each later one covers where its `height` band `[min, max]` and / or `slope` band
+`[min°, max°]` holds, or where it is painted (`paint: [{ at, radius, strength? }]`, a soft ragged brush). A layer is a
+`color` times an optional tiled `texture` (an image in `files`, e.g. an ambientCG colour map, every `tile` units).
+The object's `material` (toon / standard) shades it.
+
+**`scatter`** — many copies of the object's `model` (a GLB, fitted by a number `size` like any model) or of its
+`shape` (standing on the ground). `count` (≤ 20000, default 200) placed by `seed` over `area` (number or `[w, d]`
+around the object's position; `round` for an ellipse), at least `spacing` apart, `scale` `[min, max]`, random turn
+within `rotation` degrees (default 360), lean up to `tilt` degrees, shade variation `vary` (0–1). Copies keep off the
+scene's other objects (not characters, which move) and water (`avoid`, default true; `margin` default 0.3), off the
+`exclude` areas (object ids — with their `<id>-…` parts — or `{ at, radius | size, rotation? }`) and off slopes over
+`maxSlope`, and sit on the terrain (`onTerrain`, default true). `wind` (0–4) sways them: the higher a vertex, the more
+it moves, along `world.wind.direction`. They are drawn as instanced meshes in 4 × 4 chunks (each culled when off
+screen); `lod: { distance }` also skips chunks farther from the camera. Moving the objects they avoid re-places them.
+
+**`water`** — a stylized stream (`path` of `[x, z]` points relative to the object's position, smoothed; `width`,
+default 1.6) or pond (`size`, default 8 × 8; `round` for an ellipse). The object's y is the water level. `color`
+(shallow), `deep`, `foam`, `foamWidth` (default 0.25), `waves` (ripples 0–1), `speed` (flow, units/s), `depth` (how
+deep it carves terrain, default 0.4), `opacity` (default 0.88). Toon light bands from the sun light, a fresnel tint of
+the fog / background colour, sun glints, edge foam and flow streaks.
+
+**`particles`** — `preset` `dust` | `fireflies` | `rain` | `snow` | `embers` with `count`, `area` `[w, h, d]` (from the
+object's position up), `color`, `size` (world units), `speed`, `seed` and `glow` (additive; fireflies and embers glow by
+default, which bloom picks up). They wrap inside their box, drift with the wind, and their opacity follows the object's.
+
+**`world.wind`** — `{ strength (0–10, default 1), speed (0–20, default 1), direction (degrees, 0 = towards +x) }`.
+`stateAt` returns it as `state.wind` (only when set).
+
+**`library`** — licence and credit per file: `{ "<file>": { license, title?, author?, source? (https://…), pack?,
+kind?, tags? } }`. `license` is required; a `…BY…` licence without an author is a warning. Removing the last object
+that uses a model removes its file and its entry. **Starter pack**: stylized low-poly models made by code
+(`sceneStarterPack.ts`, CC0, real GLB files with vertex colours and glowing parts): pine, oak (round tree), bush, grass,
+flowers, reeds, rock, pebbles, mushroom, log, cottage, lantern, fence. Free CC0 sources for more: Kenney, Quaternius,
+Poly Haven (models, HDRIs), ambientCG (textures); the user downloads them and imports them with their licence.
+
+**Recipes** (`addWorldPiece`, the same in the editor, `build_world` and `stage_scene` set kinds): `terrain`, `forest`,
+`trees`, `grass`, `flowers`, `bushes`, `rocks`, `reeds`, `stream`, `pond`, `fireflies`, `dust`, `rain`, `snow`,
+`embers`, sized for a stage (default 12 × 8) and merged with your own fields. In `stage_scene` a terrain replaces the
+ground plane; `check_scene` ignores world pieces and warns when a camera is under the terrain.
+
+**Editor**: Scene › **World** (desktop panel; phone: World in the scene toolbar) — recipes, wind, the asset library
+(Place or Scatter a starter model, the scene's files with licence and credit, Import asset with licence fields, links
+to CC0 sources); Add object › World; a world piece's own fields (and all of them as JSON) in its properties.
+**Agent**: `build_world`, `list_scene_library`, `set_scene_library`, `terrain` / `scatter` / `water` / `particles` in
+object props, `wind` in `set_scene_world`.
+
+**Benchmark.** The shot rebuilt on rolling terrain with a pine forest and swaying grass from the starter pack, a stream
+in front of the street and fireflies fading in at dusk: [before](benchmark/phase5-before.jpg) (the Phase 4 shot) and
+[after](benchmark/phase5-after.jpg).
+
 ## Validation
 
 `validateScene` reports errors and warnings with JSON paths (`events[3].args.value: must be [x, y, z] numbers.`):

@@ -24,6 +24,7 @@ import { addSceneScript, removeSceneScript, SCENE_SCRIPT_TEMPLATES, sceneScriptC
 import { SCENE_SCRIPT_MAX, scriptParamsProblem, scriptProblems, type SceneScriptParams } from "./sceneScriptCode";
 import { applyScenePreset, blockAction, setMood, stageScene, type Beat, type MoodSpec, type StageBrief } from "./sceneStage";
 import type { AssetVersion } from "./model";
+import { addLibraryAsset, addLibraryFile, addWorldPiece, removeLibraryFile, sceneLibrary, setSceneWind, WORLD_RECIPES } from "./sceneWorldEdit";
 
 /** A scene version's media: the JSON blob at 1920×1080, no length (a scene's length is free, like a code clip's). */
 export const sceneMediaRef = (blobKey: string): AssetVersion["media"] => ({ blobKey, mime: SCENE_MIME, width: 1920, height: 1080 });
@@ -34,6 +35,8 @@ export const SCENE_EDIT_TOOLS = [
   "remove_scene_event", "set_scene_world", "set_scene_light", "set_scene_script", "set_scene_animation", "set_scene_camera", "set_scene_shots",
   // Scene Phase 4 (#353): semantic tools that compile intent into the fields and events above.
   "stage_scene", "block_action", "set_mood", "apply_scene_preset",
+  // Scene Phase 5 (#354): world building — recipes (terrain, forest, grass, stream, fireflies…) and the asset library.
+  "build_world", "set_scene_library",
 ] as const;
 export type SceneEditTool = (typeof SCENE_EDIT_TOOLS)[number];
 export const isSceneEditTool = (n: string): n is SceneEditTool => (SCENE_EDIT_TOOLS as readonly string[]).includes(n);
@@ -127,7 +130,7 @@ const done = (before: SceneDoc, after: SceneDoc, info: Record<string, unknown>, 
   return g.error ? fail(g.error) : { ok: true, doc: after, info, warnings: g.warnings };
 };
 
-const OBJECT_KEYS = ["name", "shape", "size", "color", "position", "rotation", "scale", "visible", "opacity", "material", "character", "model", "animation", "nodes", "functions"] as const;
+const OBJECT_KEYS = ["name", "shape", "size", "color", "position", "rotation", "scale", "visible", "opacity", "material", "character", "model", "animation", "nodes", "functions", "terrain", "scatter", "water", "particles"] as const;
 type ObjectKey = (typeof OBJECT_KEYS)[number];
 
 /** Object fields from an input object; `null` removes a field. */
@@ -322,6 +325,11 @@ export function applySceneTool(name: SceneEditTool, doc: SceneDoc, a: Record<str
         if (a.lights === null) delete world.lights; else world.lights = a.lights as SceneLight[];
         d = { ...d, world };
       }
+      // Scene Phase 5 (#354): the wind (merged; null removes it).
+      if (a.wind !== undefined) {
+        if (a.wind !== null && !isObj(a.wind)) return fail('"wind" must be { strength?: 0–10, speed?: 0–20, direction?: degrees (0 = towards +x) }, or null.');
+        d = setSceneWind(d, a.wind === null ? null : a.wind as never);
+      }
       // Scene Phase 1 (#350): the look — each replaces the whole entry; null removes it.
       for (const key of ["post", "fog", "sky", "environment", "export"] as const) {
         const v = a[key];
@@ -431,6 +439,50 @@ export function applySceneTool(name: SceneEditTool, doc: SceneDoc, a: Record<str
       const r = applyScenePreset(doc, a.preset, { at: a.at as number | undefined, dur: a.dur as number | undefined, camera: typeof a.camera === "string" ? a.camera : undefined, subject: typeof a.subject === "string" ? a.subject : undefined });
       if ("error" in r) return fail(r.error);
       return done(doc, r.doc, { notes: r.notes }, ["world", "objects"]);
+    }
+    case "build_world": {
+      // Scene Phase 5 (#354): world pieces from recipes (domain/sceneWorldEdit.ts), plus the wind.
+      if (a.pieces !== undefined && !Array.isArray(a.pieces)) return fail(`"pieces" must be a list of { kind: ${WORLD_RECIPES.join(" | ")}, id?, at?: [x, z], asset?, seed?, spec?, props? }.`);
+      const pieces = (a.pieces as unknown[] | undefined) ?? [];
+      if (!pieces.length && a.wind === undefined) return fail(`Give "pieces" (kinds: ${WORLD_RECIPES.join(", ")}) and/or "wind".`);
+      const stage = isObj(a.stage) ? a.stage as { width?: number; depth?: number } : undefined;
+      let d = doc;
+      const ids: string[] = [], notes: string[] = [];
+      for (let i = 0; i < pieces.length; i++) {
+        const p = pieces[i];
+        if (!isObj(p) || typeof p.kind !== "string") return fail(`pieces[${i}] needs "kind" (${WORLD_RECIPES.join(", ")}).`);
+        if (p.at !== undefined && !(Array.isArray(p.at) && (p.at.length === 2 || p.at.length === 3) && p.at.every(numOk))) return fail(`pieces[${i}].at must be [x, z] or [x, y, z].`);
+        if (p.spec !== undefined && !isObj(p.spec)) return fail(`pieces[${i}].spec must be an object of terrain / scatter / water / particles fields.`);
+        if (p.props !== undefined && !isObj(p.props)) return fail(`pieces[${i}].props must be an object of object fields.`);
+        if (p.id !== undefined && (typeof p.id !== "string" || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(p.id))) return fail(`pieces[${i}].id must start with a letter (letters, digits, - and _).`);
+        const r = addWorldPiece(d, p.kind, { id: p.id as string | undefined, name: typeof p.name === "string" ? p.name : undefined, at: p.at as [number, number] | undefined, stage, asset: typeof p.asset === "string" ? p.asset : undefined, seed: numOk(p.seed) ? p.seed : undefined, spec: p.spec as Record<string, unknown> | undefined, props: p.props as never });
+        if ("error" in r) return fail(`pieces[${i}]: ${r.error}`);
+        d = r.doc; ids.push(...r.ids); notes.push(...r.notes);
+      }
+      if (a.wind !== undefined) {
+        if (a.wind !== null && !isObj(a.wind)) return fail('"wind" must be { strength?, speed?, direction? }, or null.');
+        d = setSceneWind(d, a.wind === null ? null : a.wind as never);
+      }
+      return done(doc, d, { added: ids, ...(notes.length ? { notes } : {}), ...(isObj(d.world) && d.world.wind ? { wind: d.world.wind } : {}) }, ["objects", "world", "library", "files"]);
+    }
+    case "set_scene_library": {
+      // Scene Phase 5 (#354): the asset library — a starter-pack model, an imported file with its licence, or removing one.
+      if (typeof a.remove === "string") {
+        if (!isObj(doc.library) || !doc.library[a.remove]) return fail(`No library entry "${a.remove}". Library: ${Object.keys(isObj(doc.library) ? doc.library : {}).join(", ") || "empty"}.`);
+        return done(doc, removeLibraryFile(doc, a.remove), { removed: a.remove }, ["library", "files"]);
+      }
+      if (typeof a.starter === "string") {
+        const r = addLibraryAsset(doc, a.starter);
+        if ("error" in r) return fail(r.error);
+        return done(doc, r.doc, { file: r.file, entry: r.doc.library?.[r.file] }, ["library", "files"]);
+      }
+      const file = a.file;
+      if (!isObj(file) || typeof file.name !== "string" || typeof file.dataUrl !== "string") return fail('Give "starter" (a starter-pack id, list_scene_library), "file" ({ url } or { name, dataUrl }) with "license", or "remove" (a file name).');
+      if (typeof a.license !== "string" || !a.license.trim()) return fail('Give "license" for the file (e.g. "CC0-1.0"; credit with author and source).');
+      const entry = Object.fromEntries(["title", "author", "license", "source", "pack", "kind"].filter((k) => typeof a[k] === "string" && a[k]).map((k) => [k, a[k]]));
+      const r = addLibraryFile(doc, file.name, file.dataUrl, entry as never);
+      if ("error" in r) return fail(r.error);
+      return done(doc, r.doc, { file: r.file, entry: r.doc.library?.[r.file], library: sceneLibrary(r.doc).scene.map((x) => x.file) }, ["library", "files"]);
     }
     case "set_scene_animation": {
       // Scene Phase 2 (#351): a library clip — add (file { url } or { name, dataUrl }) or change one, or remove it.

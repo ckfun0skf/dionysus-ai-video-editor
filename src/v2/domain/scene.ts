@@ -38,6 +38,7 @@ import {
   visemeKeysProblem, visemesAt, visemesFromText, walkProfile,
   type SceneAnimationEntry, type SceneCharacter, type SceneExpression, type SceneViseme, type SceneVisemeKey,
 } from "./sceneCharacter";
+import { validateLibrary, validateWind, validateWorldObject, windOf, type SceneLibraryEntry, type SceneParticles, type SceneScatter, type SceneTerrain, type SceneWater, type SceneWind, type SceneWindState } from "./sceneWorld";
 import { focalToFov, framePose, fStopToAperture, SCENE_CAMERA_RIGS, shake, SHOT_ANGLES, SHOT_HEIGHTS, SHOT_SIZES, splineAt, type SceneCameraDef, type SceneLens, type SceneShot, type SceneShotAngle, type SceneShotHeight, type SceneShotSize } from "./sceneCamera";
 
 export const SCENE_FORMAT = "dionysus.scene/1" as const;
@@ -62,7 +63,7 @@ export interface SceneLight { id?: string; type: SceneLightType; color?: string;
 /** The default camera's start. Scene Phase 3 (#352): `lens` (focal length, sensor, focus, f-stop) instead of fov. */
 export interface SceneCamera { fov?: number; position?: Vec3; lookAt?: Vec3; lens?: SceneLens }
 /** Scene Phase 1 (#350): fog, sky, environment, post and export are optional (domain/sceneLook.ts). */
-export interface SceneWorld { background?: string; camera?: SceneCamera; /** Scene Phase 3: more cameras, each with an id. */ cameras?: SceneCameraDef[]; lights?: SceneLight[]; fog?: SceneFog; sky?: SceneSky; environment?: SceneEnvironment; post?: ScenePost; export?: SceneExport }
+export interface SceneWorld { background?: string; camera?: SceneCamera; /** Scene Phase 3: more cameras, each with an id. */ cameras?: SceneCameraDef[]; lights?: SceneLight[]; fog?: SceneFog; sky?: SceneSky; environment?: SceneEnvironment; post?: ScenePost; export?: SceneExport; /** Scene Phase 5 (#354): wind for swaying scatters and drifting particles. */ wind?: SceneWind }
 
 /** Base properties every object has (the evaluator's output per object). */
 export interface SceneProps { position: Vec3; rotation: Vec3; scale: Vec3; visible: boolean; opacity: number; color: string }
@@ -130,6 +131,15 @@ export interface SceneObject {
    * play / stop (domain/sceneCharacter.ts).
    */
   character?: SceneCharacter;
+  /**
+   * Scene Phase 5 (#354): a world piece (one of these; domain/sceneWorld.ts) — ground from noise or a height grid with
+   * painted layers, many copies of the object's model or shape over an area (swaying in the wind), a stream or pond,
+   * or particles (dust, fireflies, rain, snow, embers). Its shape is drawn if the piece can't be.
+   */
+  terrain?: SceneTerrain;
+  scatter?: SceneScatter;
+  water?: SceneWater;
+  particles?: SceneParticles;
   functions?: Record<string, SceneFunction>;
 }
 
@@ -155,6 +165,8 @@ export interface SceneDoc {
   animations?: Record<string, SceneAnimationEntry>;
   /** Scene Phase 3 (#352): the camera seen from each time on (cuts), by camera id ("camera" = the default). */
   shots?: SceneShot[];
+  /** Scene Phase 5 (#354): where each file came from (licence and credit), by file name. */
+  library?: Record<string, SceneLibraryEntry>;
 }
 
 export interface SceneIssue { level: "error" | "warning"; path: string; message: string }
@@ -316,6 +328,7 @@ export function validateScene(raw: unknown): SceneIssue[] {
           }
         });
       }
+      validateWind(w, err);
       validateWorldLook(w, files, Array.isArray(w.lights) ? w.lights.filter(isObj) : [], err, warn);
     }
   }
@@ -375,6 +388,7 @@ export function validateScene(raw: unknown): SceneIssue[] {
     if (o.name !== undefined && typeof o.name !== "string") err(`${p}.name`, "must be a string.");
     if (o.material !== undefined) validateMaterial(o.material, `${p}.material`, err);
     if (o.character !== undefined) validateCharacter(raw as unknown as SceneDoc, o, p, err, warn);
+    validateWorldObject(o, p, files, err, warn);
     if (typeof id === "string" && SCENE_LOOK_IDS.includes(id) && isObj(raw.world) && raw.world[id] !== undefined)
       warn(`${p}.id`, `An object is called "${id}", so events on "${id}" change the object, not world.${id}; rename the object to animate world.${id}.`);
     for (const prop of SCENE_PROPS) if (o[prop] !== undefined) { const why = propProblem(prop, o[prop]); if (why) err(`${p}.${prop}`, `${why}.`); }
@@ -384,6 +398,7 @@ export function validateScene(raw: unknown): SceneIssue[] {
     }
   });
   validateAnimations(raw as unknown as SceneDoc, files, err, warn);
+  validateLibrary(raw.library, files, err, warn);
   if (raw.shots !== undefined) validateShots(raw as unknown as SceneDoc, err, warn);
   // events
   if (raw.events !== undefined) {
@@ -717,6 +732,8 @@ export interface SceneState {
   post?: ScenePostState;
   fog?: SceneFogState;
   sky?: SceneSkyState;
+  /** Scene Phase 5 (#354): world.wind (only when the scene sets it). */
+  wind?: SceneWindState;
 }
 
 /** The lights a scene without `world.lights` (or with an empty list) is lit by (as the scene page draws them). */
@@ -1580,8 +1597,9 @@ export function stateAt(doc: SceneDoc, t: number): SceneState {
   // Scene Phase 3: the active camera's lens drives the depth of field.
   if (post?.dof && (activePose.focus !== undefined || activePose.fStop !== undefined))
     post.dof = { ...post.dof, ...(activePose.focus !== undefined ? { focus: Math.max(0.01, activePose.focus) } : {}), ...(activePose.fStop !== undefined ? { aperture: Math.min(0.2, fStopToAperture(activePose.fStop)) } : {}) };
+  const wind = windOf(w);
   const cams = multi ? { cameraId: activeDef.id, cameras: camDefs.map((d) => { const x = d === activeDef ? activePose : camPose(d); return { id: d.id, fov: x.fov, position: x.position, target: x.target }; }) } : {};
-  return { t: time, background, camera, ...cams, objects, lights, ...(post ? { post } : {}), ...(fog ? { fog } : {}), ...(sky ? { sky } : {}) };
+  return { t: time, background, camera, ...cams, objects, lights, ...(post ? { post } : {}), ...(fog ? { fog } : {}), ...(sky ? { sky } : {}), ...(wind ? { wind } : {}) };
 }
 
 /** A short summary for the inspector and agents: objects with their functions, and the events in time order. */

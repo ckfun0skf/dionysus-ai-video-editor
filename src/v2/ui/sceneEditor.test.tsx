@@ -409,4 +409,23 @@ describe("P82 scene editor: Script objects", () => {
     expect(t.work().events!.some((x) => x.obj === "character")).toBe(false);
     t.done();
   });
+  it("Scene Phase 5: World adds recipes and wind, scatters a starter asset with its licence, and edits a piece's fields", async () => {
+    const t = await open({ time: S });
+    await t.click([...t.el.querySelectorAll<HTMLElement>(".v2-sed-tname")].find((b) => b.textContent === "Scene")!);
+    await t.click(t.q('[data-testid="scene-world-recipes"] [data-recipe="terrain"]'));
+    expect(t.work().objects.find((o) => o.id === "terrain")!.terrain).toBeTruthy();
+    expect(t.q('[data-testid="scene-world-fields"]')).toBeTruthy();
+    await t.click([...t.el.querySelectorAll<HTMLElement>(".v2-sed-tname")].find((b) => b.textContent === "Scene")!);
+    await t.click(t.q('[data-testid="scene-starter-pack"] [data-starter="pine"]'));
+    const trees = t.work().objects.find((o) => o.scatter)!;
+    expect(trees.model).toBe("pine.glb");
+    expect(t.work().library!["pine.glb"].license).toBe("CC0-1.0");
+    await t.click([...t.el.querySelectorAll<HTMLElement>(".v2-sed-tname")].find((b) => b.textContent === "Scene")!);
+    await t.click(t.q('[data-testid="scene-add-wind"]'));
+    expect(t.work().world!.wind).toEqual({ strength: 1, speed: 1, direction: 0 });
+    expect(t.q('[data-testid="scene-library"]').textContent).toMatch(/CC0-1.0/);
+    await t.undo();
+    expect(t.work().world?.wind).toBeUndefined();
+    t.done();
+  });
 });

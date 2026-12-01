@@ -17,6 +17,8 @@ import {
   addSceneCamera, cameraKeyOf, removeSceneCamera, sceneCameraDefs, sceneShots, setSceneShots, updateSceneCamera, type SceneLens,
   applyScenePreset, blockAction, checkScene, SCENE_LOOK_PRESETS, SCENE_PALETTES, SCENE_POST_PRESETS, SCENE_RIG_PRESETS, setMood, TIMES_OF_DAY, type SceneCheck,
   type ScenePalette, type ScenePostPreset, type TimeOfDay,
+  addLibraryAsset, addLibraryFile, addWorldPiece, particleSpec, PARTICLE_PRESETS, removeLibraryFile, sceneLibrary, setSceneWind, starterAsset, WORLD_RECIPES, worldKindOf,
+  type SceneWind, type WorldRecipe,
 } from "../domain";
 import { cmd, type Engine } from "../engine";
 import type { BlobStore } from "../ports";
@@ -583,6 +585,9 @@ export function SceneEditor(props: SceneEditorProps) {
       <p className="v2-sed-addhead" role="presentation"><Ic g="person" size={14} /> Character</p>
       <button type="button" role="menuitem" data-testid="scene-add-character" onClick={() => { setAdding(false); setPart(undefined); void edit("add character", (d) => { const r = addSceneCharacter(d); return { doc: r.doc, sel: { kind: "object", id: r.id } }; }); }}><Ic g="person" size={16} /> Mannequin</button>
       <button type="button" role="menuitem" onClick={() => { setAdding(false); setPart(undefined); charInput.current?.click(); }}><Ic g="⇪" size={16} /> VRM / humanoid GLB…</button>
+      {/* Scene Phase 5 (#354): world pieces from recipes (the asset library is under Scene > World). */}
+      <p className="v2-sed-addhead" role="presentation"><Ic g="scene" size={14} /> World</p>
+      {(["terrain", "forest", "grass", "stream", "fireflies"] as const).map((r) => <button key={r} type="button" role="menuitem" data-recipe={r} onClick={() => { setAdding(false); setPart(undefined); void edit(`add ${r}`, (d) => { const x = addWorldPiece(d, r); return "error" in x ? { doc: d, note: x.error } : { doc: x.doc, sel: { kind: "object", id: x.ids[0] }, note: `Added “${x.ids[0]}”.${x.notes.length ? ` ${x.notes.join(" ")}` : ""}` }; }); }}><Ic g="scene" size={16} /> {r[0].toUpperCase() + r.slice(1)}</button>)}
       <p className="v2-sed-addhead" role="presentation"><Ic g="</>" size={14} /> Script (three.js code)</p>
       {SCENE_SCRIPT_TEMPLATES.map((t) => <button key={t.id} type="button" role="menuitem" title={t.description} data-template={t.id}
         onClick={() => { setAdding(false); setPart(undefined); void edit(`add ${t.label.toLowerCase()} script`, (d) => { const r = addSceneScript(d, t.id); return { doc: r.doc, sel: { kind: "object", id: r.id }, note: `Added “${r.id}”, a Script object (${t.label}). Its code and params are under Script.` }; }); }}>
@@ -729,6 +734,7 @@ export function SceneEditor(props: SceneEditorProps) {
     ctxTool("settings", "Scene", () => open("scene"), { on: part === "scene", title: "Name, planned length, background" }),
     ctxTool("camera", "Camera", () => setSel({ kind: "camera" }), { title: "Select the camera" }),
     ctxTool("light", "Lights", () => open("lights"), { on: part === "lights", title: "Lights" }),
+    ctxTool("scene", "World", () => open("world"), { on: part === "world", title: "Terrain, trees and grass, water, particles, wind and the asset library" }),
     ctxTool("scene", "Direct", () => open("direct"), { on: part === "direct", title: "Look and rig presets, mood, blocking from text, check the scene" }),
   ];
   const ctxBar = (
@@ -810,8 +816,8 @@ const MAX_UNDO = 200;
 /** P80: autosave delay after the last edit. */
 export const DRAFT_DELAY_MS = 600;
 /** P80 (phone): the form sections the context toolbar opens in a sheet. */
-export type Part = "add" | "scene" | "camera" | "lights" | "light" | "look" | "props" | "model" | "script" | "addEvent" | "timing" | "args" | "direct";
-const PART_LABEL: Record<Part, string> = { add: "Add object", scene: "Scene", camera: "Camera at 0 s", lights: "Lights", light: "Light", look: "Look", props: "Properties", model: "Animation", script: "Script", addEvent: "Add event", timing: "Timing", args: "Values", direct: "Direct" };
+export type Part = "add" | "world" | "scene" | "camera" | "lights" | "light" | "look" | "props" | "model" | "script" | "addEvent" | "timing" | "args" | "direct";
+const PART_LABEL: Record<Part, string> = { add: "Add object", world: "World", scene: "Scene", camera: "Camera at 0 s", lights: "Lights", light: "Light", look: "Look", props: "Properties", model: "Animation", script: "Script", addEvent: "Add event", timing: "Timing", args: "Values", direct: "Direct" };
 
 function draftNote(d: SceneDraft, work: Work | undefined, versions: { id: string }[]): string {
   if (!work || d.baseBlobKey === work.baseKey) return "You closed the editor without saving. Restore the draft to keep working on it, or discard it.";
@@ -925,6 +931,7 @@ function SceneForm({ doc, edit, part, issues, atNow, onPickLight, onPickCamera, 
       <AnimationLibrary doc={doc} edit={edit} issues={issues} />
       <CamerasAndShots doc={doc} edit={edit} issues={issues} atNow={atNow} onPickCamera={onPickCamera} onPickCam={onPickCam} />
     </>}
+    {(all || part === "world") && <WorldSection doc={doc} edit={edit} all={all} />}
     {(all || part === "direct") && <DirectSection doc={doc} edit={edit} atNow={atNow} onSeek={onSeek} all={all} />}
     {(all || part === "lights") && <>
       {all ? <h5><Ic g="light" size={14} /> Lights {defaults && <small>(default lighting)</small>}</h5> : defaults && <p className="v2-abnote">Default lighting: change or add a light to set your own.</p>}
@@ -1344,6 +1351,7 @@ function ObjectForm({ doc, obj, issues, edit, atNow, part, runIssues = [] }: { d
       <CheckField label="Visible" value={obj.visible !== false} onCommit={(v) => set(v ? "show" : "hide", { visible: v ? undefined : false })} />
       <NumField label="Opacity" value={obj.opacity ?? 1} min={0} max={1} step={0.05} onCommit={(v) => set("opacity", { opacity: v === 1 ? undefined : v })} />
       <MaterialFields obj={obj} set={set} />
+      <WorldFields obj={obj} set={set} />
       {obj.character && <CharacterFields doc={doc} obj={obj} set={set} />}
     </>}
     {model && !obj.character && (all || part === "model") && <>
@@ -1544,6 +1552,145 @@ function ArgField({ field: f, value, objIds, onCommit }: { field: SceneArgField;
 }
 
 // ---------------------------------------------------------------- fields (each commit = one gesture)
+
+/**
+ * Scene Phase 5 (#354): build the world — wind, world pieces from recipes (domain/sceneWorldEdit.ts, the same the agent
+ * uses) and the asset library: the built-in CC0 starter pack, the scene's files with their licence and credit, an
+ * import with licence fields, and links to CC0 sources (downloads happen on the user's side). One undo step each.
+ */
+const RECIPE_LABEL: Record<WorldRecipe, string> = { terrain: "Terrain", forest: "Forest", trees: "Trees", grass: "Grass", flowers: "Flowers", bushes: "Bushes", rocks: "Rocks", reeds: "Reeds", stream: "Stream", pond: "Pond", fireflies: "Fireflies", dust: "Dust motes", rain: "Rain", snow: "Snow", embers: "Embers" };
+const SCATTER_RECIPE: Record<string, WorldRecipe> = { tree: "trees", grass: "grass", bush: "bushes", rock: "rocks" };
+const LICENSES = ["CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "other"];
+function WorldSection({ doc, edit, all }: { doc: SceneDoc; edit: Edit; all: boolean }) {
+  const w = worldOf(doc);
+  const wind = objOrUndef(w.wind) as SceneWind | undefined;
+  const lib = sceneLibrary(doc);
+  const input = useRef<HTMLInputElement>(null);
+  const [pending, setPending] = useState<{ name: string; url: string }>();
+  const [lic, setLic] = useState({ license: "CC0-1.0", other: "", author: "", source: "", title: "" });
+  const add = (r: WorldRecipe, asset?: string) => void edit(`add ${RECIPE_LABEL[r].toLowerCase()}`, (d) => {
+    const x = addWorldPiece(d, r, asset ? { asset } : {});
+    if ("error" in x) return { doc: d, note: x.error };
+    return { doc: x.doc, sel: { kind: "object", id: x.ids[0] }, note: `Added “${x.ids[0]}”.${x.notes.length ? ` ${x.notes.join(" ")}` : ""}` };
+  });
+  const place = (id: string) => void edit("place asset", (d) => {
+    const a = addLibraryAsset(d, id);
+    if ("error" in a) return { doc: d, note: a.error };
+    const o = addSceneObject(a.doc, "box");
+    return { doc: updateSceneObject(o.doc, o.id, { model: a.file, shape: undefined, size: starterAsset(id)?.size ?? 1.6, position: [0, 0, 0], material: { type: "toon", steps: 3 } }), sel: { kind: "object", id: o.id } };
+  });
+  return <>
+    {all && <h5><Ic g="scene" size={14} /> World</h5>}
+    <Field label="Add a world piece">
+      <div className="v2-sed-picklist v2-sed-wrap" role="list" aria-label="World pieces" data-testid="scene-world-recipes">
+        {WORLD_RECIPES.map((r) => <button key={r} type="button" role="listitem" className="v2-btn" data-recipe={r} onClick={() => add(r)}><Ic g="＋" size={14} /> {RECIPE_LABEL[r]}</button>)}
+      </div>
+    </Field>
+    {wind ? <>
+      <NumField label="Wind strength" value={wind.strength ?? 1} min={0} max={10} step={0.1} onCommit={(v) => edit("wind strength", (d) => setSceneWind(d, { strength: v }))} />
+      <NumField label="Wind speed" value={wind.speed ?? 1} min={0} max={20} step={0.1} onCommit={(v) => edit("wind speed", (d) => setSceneWind(d, { speed: v }))} />
+      <NumField label="Wind direction (°)" value={wind.direction ?? 0} step={5} onCommit={(v) => edit("wind direction", (d) => setSceneWind(d, { direction: v }))} />
+      <button type="button" className="v2-btn" onClick={() => void edit("no wind", (d) => setSceneWind(d, null))}>Remove wind</button>
+    </> : <button type="button" className="v2-btn" data-testid="scene-add-wind" onClick={() => void edit("wind", (d) => setSceneWind(d, { strength: 1, speed: 1, direction: 0 }))}><Ic g="＋" size={16} /> Wind</button>}
+    <h6>Asset library</h6>
+    <p className="v2-abnote">Starter pack (stylized, made by Dionysus, CC0). Place one, or scatter it over the ground.</p>
+    <ul className="v2-scene-list" aria-label="Starter pack" data-testid="scene-starter-pack">
+      {lib.starter.map((a) => <li key={a.id} className="v2-sed-row">
+        <span>{a.title}</span> <small>{a.kind}{a.inScene ? " · in scene" : ""}</small>
+        <button type="button" className="v2-btn" onClick={() => place(a.id)} title="Add one copy at the centre">Place</button>
+        <button type="button" className="v2-btn" data-starter={a.id} onClick={() => add(SCATTER_RECIPE[a.kind] ?? "rocks", a.id)} title="Scatter copies over the ground">Scatter</button>
+      </li>)}
+    </ul>
+    {lib.scene.length > 0 && <>
+      <p className="v2-abnote">In this scene (licence and credit):</p>
+      <ul className="v2-scene-list" aria-label="Scene library" data-testid="scene-library">
+        {lib.scene.map((e) => <li key={e.file} className="v2-sed-row">
+          <span>{e.title || e.file}</span> <small>{e.license}{e.author ? ` · ${e.author}` : ""}{e.usedBy.length ? ` · used by ${e.usedBy.join(", ")}` : ""}</small>
+          <button type="button" className="v2-icon" aria-label={`Remove ${e.file}`} onClick={() => void edit("remove asset", (d) => removeLibraryFile(d, e.file))}><Ic g="🗑" size={14} /></button>
+        </li>)}
+      </ul>
+    </>}
+    <button type="button" className="v2-btn" onClick={() => input.current?.click()}><Ic g="⇪" size={16} /> Import asset (GLB, texture, HDRI)…</button>
+    <input ref={input} type="file" hidden accept=".glb,.png,.jpg,.jpeg,.webp,.hdr" data-testid="scene-library-input" onChange={(e) => {
+      const f = e.target.files?.[0]; e.target.value = "";
+      if (f) void fileDataUrl(f).then((url) => setPending({ name: f.name.replace(/[^A-Za-z0-9 _.()-]/g, "_").replace(/^[^A-Za-z0-9]+/, "") || "asset.glb", url }));
+    }} />
+    {pending && <div className="v2-sed-form" data-testid="scene-library-import">
+      <p className="v2-abnote">{pending.name}: record where it came from.</p>
+      <SelectField label="Licence" value={lic.license} options={LICENSES} labels={{ other: "Other…" }} onCommit={(v) => setLic({ ...lic, license: v })} />
+      {lic.license === "other" && <TextField label="Licence name" value={lic.other} onCommit={(v) => setLic({ ...lic, other: v })} />}
+      <TextField label="Title" value={lic.title} onCommit={(v) => setLic({ ...lic, title: v })} />
+      <TextField label="Author" value={lic.author} onCommit={(v) => setLic({ ...lic, author: v })} />
+      <TextField label="Source (https://…)" value={lic.source} onCommit={(v) => setLic({ ...lic, source: v })} />
+      <span className="v2-sed-row">
+        <button type="button" className="v2-btn" disabled={lic.license === "other" && !lic.other.trim()} onClick={() => {
+          const p = pending; setPending(undefined);
+          void edit("import asset", (d) => {
+            const r = addLibraryFile(d, p.name, p.url, { license: lic.license === "other" ? lic.other.trim() : lic.license, title: lic.title || undefined, author: lic.author || undefined, source: lic.source || undefined });
+            return "error" in r ? { doc: d, note: r.error } : { doc: r.doc, note: `Added ${r.file} to the library. Use it as a model (Add object > GLB, or a scatter's model) or as a terrain layer texture.` };
+          });
+        }}>Add to library</button>
+        <button type="button" className="v2-btn" onClick={() => setPending(undefined)}>Cancel</button>
+      </span>
+    </div>}
+    <p className="v2-abnote">Free CC0 packs to download: {lib.sources.map((s, i) => <span key={s.id}>{i ? ", " : ""}<a href={s.url} target="_blank" rel="noopener noreferrer" title={s.what}>{s.name}</a></span>)}.</p>
+  </>;
+}
+
+/** A JSON object field (the whole terrain / scatter / water / particles spec), committed on blur when it parses. */
+function JsonField({ label, value, onCommit }: { label: string; value: unknown; onCommit: (v: Record<string, unknown>) => void }) {
+  const show = (v: unknown) => JSON.stringify(v ?? {}, null, 1);
+  const [text, setText] = useState(show(value));
+  const [err, setErr] = useState<string>();
+  useEffect(() => setText(show(value)), [JSON.stringify(value)]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <Field label={label} error={err}><textarea className="v2-sed-blocking" rows={5} spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} onBlur={() => {
+    let v: unknown;
+    try { v = JSON.parse(text); } catch { setErr("Not valid JSON"); return; }
+    if (!v || typeof v !== "object" || Array.isArray(v)) { setErr("Must be an object { … }"); return; }
+    setErr(undefined);
+    if (JSON.stringify(v) !== JSON.stringify(value)) onCommit(v as Record<string, unknown>);
+  }} /></Field>;
+}
+
+/** Scene Phase 5 (#354): a world piece's main fields (and all of them as JSON). */
+function WorldFields({ obj, set }: { obj: SceneObject; set: (label: string, patch: Partial<SceneObject>) => unknown }) {
+  const kind = worldKindOf(obj);
+  if (!kind) return null;
+  const spec = (obj[kind] ?? {}) as Record<string, unknown>;
+  const put = (label: string, patch: Record<string, unknown>) => set(label, { [kind]: Object.fromEntries(Object.entries({ ...spec, ...patch }).filter(([, v]) => v !== undefined)) } as Partial<SceneObject>);
+  const n = (k: string, label: string, d: number, o: { min?: number; max?: number; step?: number } = {}) => <NumField key={k} label={label} value={typeof spec[k] === "number" ? spec[k] as number : d} min={o.min} max={o.max} step={o.step} onCommit={(v) => put(label.toLowerCase(), { [k]: v })} />;
+  const c = (k: string, label: string, d: string) => <ColorField key={k} label={label} value={typeof spec[k] === "string" ? spec[k] as string : d} onCommit={(v) => put(label.toLowerCase(), { [k]: v })} />;
+  return <div data-testid="scene-world-fields">
+    <h5><Ic g="scene" size={14} /> {kind[0].toUpperCase() + kind.slice(1)}</h5>
+    {kind === "terrain" && <>
+      <ListField label="Size" value={spec.size as number | number[] | undefined ?? [40, 40]} hint="w, d" onCommit={(v) => put("size", { size: v })} />
+      {n("height", "Hill height", 2, { step: 0.1 })}{n("rim", "Rim height", 0, { step: 0.5 })}{n("resolution", "Resolution", 64, { min: 8, max: 256, step: 8 })}
+      <NumField label="Noise seed" value={(objOrUndef(spec.noise)?.seed as number | undefined) ?? 1} step={1} onCommit={(v) => put("noise seed", { noise: { ...(objOrUndef(spec.noise) ?? {}), seed: v } })} />
+      <CheckField label="Flat under other objects" value={spec.flatUnder !== false} onCommit={(v) => put("flat under", { flatUnder: v ? undefined : false })} />
+      {(Array.isArray(spec.layers) ? spec.layers as { color: string }[] : []).map((l, i) => <ColorField key={i} label={`Layer ${i + 1} colour`} value={l.color} onCommit={(v) => put("layer colour", { layers: (spec.layers as object[]).map((x, k) => (k === i ? { ...x, color: v } : x)) })} />)}
+    </>}
+    {kind === "scatter" && <>
+      {n("count", "Count", 200, { min: 0, max: 20000, step: 10 })}
+      <ListField label="Area" value={spec.area as number | number[] | undefined ?? [20, 20]} hint="w, d" onCommit={(v) => put("area", { area: v })} />
+      {n("seed", "Seed", 1, { step: 1 })}{n("spacing", "Spacing", 0, { min: 0, step: 0.1 })}
+      <ListField label="Scale range" value={spec.scale as number | number[] | undefined ?? [0.8, 1.2]} hint="min, max" onCommit={(v) => put("scale", { scale: v })} />
+      {n("wind", "Sway in the wind", 0, { min: 0, max: 4, step: 0.1 })}{n("vary", "Shade variation", 0.15, { min: 0, max: 1, step: 0.05 })}
+      <CheckField label="Keep off other objects and water" value={spec.avoid !== false} onCommit={(v) => put("avoid", { avoid: v ? undefined : false })} />
+    </>}
+    {kind === "water" && <>
+      {Array.isArray(spec.path) ? n("width", "Width", 1.6, { min: 0.1, step: 0.1 }) : <ListField label="Size" value={spec.size as number | number[] | undefined ?? [8, 8]} hint="w, d" onCommit={(v) => put("size", { size: v })} />}
+      {c("color", "Colour", "#3fa7c9")}{c("deep", "Deep colour", "#1d5f8a")}{c("foam", "Foam", "#ffffff")}
+      {n("waves", "Ripples", 0.5, { min: 0, max: 1, step: 0.05 })}{n("speed", "Flow speed", 0.6, { step: 0.1 })}
+    </>}
+    {kind === "particles" && <>
+      <SelectField label="Preset" value={String(spec.preset ?? "dust")} options={[...PARTICLE_PRESETS]} onCommit={(v) => put("particle preset", { preset: v })} />
+      {n("count", "Count", particleSpec(obj)!.count, { min: 0, max: 20000, step: 10 })}
+      {c("color", "Colour", particleSpec(obj)!.color)}
+      {n("size", "Size", particleSpec(obj)!.size, { min: 0, step: 0.01 })}{n("speed", "Speed", particleSpec(obj)!.speed, { min: 0, step: 0.1 })}{n("glow", "Glow", particleSpec(obj)!.glow, { min: 0, step: 0.1 })}
+    </>}
+    <JsonField label={`All ${kind} fields (JSON)`} value={spec} onCommit={(v) => set(`${kind} fields`, { [kind]: v } as Partial<SceneObject>)} />
+  </div>;
+}
 
 function Field({ label, children, error }: { label: string; children: ReactNode; error?: string }) {
   return <label className="v2-sed-field"><span>{label}</span>{children}{error && <em className="v2-sed-ferr">{error}</em>}</label>;

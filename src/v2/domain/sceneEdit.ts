@@ -157,6 +157,11 @@ export function removeSceneObject(doc: SceneDoc, id: string): { doc: SceneDoc; r
     const { [gone.model]: _drop, ...files } = doc.files;
     void _drop;
     out = Object.keys(files).length ? { ...out, files } : (({ files: _f, ...rest }) => (void _f, rest as SceneDoc))(out);
+    // Scene Phase 5 (#354): its library entry (licence and credit) goes with the file.
+    if (isObj(out.library) && gone.model in out.library) {
+      const { [gone.model]: _e, ...library } = out.library; void _e;
+      out = Object.keys(library).length ? { ...out, library } : (({ library: _l, ...rest }) => (void _l, rest as SceneDoc))(out);
+    }
   }
   // P82: a Script object's code file goes too when no other object uses it.
   const sf = isObj(gone.script) ? gone.script.file : undefined;
