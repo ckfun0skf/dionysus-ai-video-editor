@@ -22,7 +22,7 @@ import type { SceneDoc, SceneEvent, SceneObject, Vec3 } from "./scene";
 import type { SceneWind } from "./sceneWorld";
 import { BUILTIN_ASSET_PACKS, BUILTIN_SCENE_ASSETS, BUILTIN_THUMBS } from "./sceneAssetCatalog";
 
-export const SCENE_ASSET_KINDS = ["model", "character", "animation", "texture", "hdri", "location", "rig"] as const;
+export const SCENE_ASSET_KINDS = ["model", "character", "animation", "texture", "hdri", "location", "rig", "template"] as const;
 export type SceneAssetKind = (typeof SCENE_ASSET_KINDS)[number];
 /** Kinds that are one file (the others are building blocks). */
 export const FILE_ASSET_KINDS: readonly SceneAssetKind[] = ["model", "character", "animation", "texture", "hdri"];
@@ -61,6 +61,8 @@ export interface SceneAssetBlock {
   cameras?: SceneCameraDef[];
   events?: SceneEvent[];
   wind?: SceneWind;
+  /** Scene Phase 7 (#362): a scene template — the whole scene (use_template starts a scene from it). */
+  scene?: SceneDoc;
 }
 
 /** An entry of the project library (`Project.sceneLibrary[id]`). */
@@ -384,6 +386,7 @@ export function placeSceneAsset(doc: SceneDoc, info: SceneAssetInfo, o: PlaceOpt
 export function useSceneBlock(doc: SceneDoc, info: SceneAssetInfo, o: PlaceOptions = {}): { doc: SceneDoc; ids: string[]; notes: string[] } | { error: string } {
   const b = info.block;
   if (!b) return { error: `"${info.id}" is not a building block.` };
+  if (b.scene) return { error: `"${info.title}" is a scene template: start a scene from it with use_template.` };
   let d = doc;
   const notes: string[] = [];
   // Files: refs by name; a name taken by a different file gets a new name.

@@ -25,6 +25,7 @@ import type { BlobStore } from "../ports";
 import { readAttachedFiles } from "./CodeEditor";
 import { Ic } from "./Icon";
 import { SceneAssetBrowser, type SceneLibraryHost } from "./SceneAssetBrowser";
+import { SceneTemplateSection } from "./SceneTemplatePanel";
 import { SceneAssetFiles } from "../render";
 import { cachedSceneDoc, rememberSceneDoc, sceneVersion } from "./sceneAsset";
 import { sceneDraftKey, sceneDrafts, type SceneDraft, type SceneDraftStore } from "./sceneDrafts";
@@ -752,6 +753,7 @@ export function SceneEditor(props: SceneEditorProps) {
     ctxTool("light", "Lights", () => open("lights"), { on: part === "lights", title: "Lights" }),
     ctxTool("scene", "World", () => open("world"), { on: part === "world", title: "Terrain, trees and grass, water, particles, wind and the asset library" }),
     ctxTool("scene", "Direct", () => open("direct"), { on: part === "direct", title: "Look and rig presets, mood, blocking from text, check the scene" }),
+    ctxTool("scene", "Template", () => open("template"), { on: part === "template", title: "Start from a whole scene (village street, forest clearing, tavern …) or save this one as a template" }),
   ];
   const ctxBar = (
     <nav className="v2-toolbar v2-sed-ctx" aria-label={sel.kind === "event" ? "Event actions" : sel.kind === "object" ? "Object actions" : sel.kind === "camera" ? "Camera actions" : sel.kind === "light" ? "Light actions" : "Scene actions"}>
@@ -833,8 +835,8 @@ const MAX_UNDO = 200;
 /** P80: autosave delay after the last edit. */
 export const DRAFT_DELAY_MS = 600;
 /** P80 (phone): the form sections the context toolbar opens in a sheet. */
-export type Part = "add" | "world" | "scene" | "camera" | "lights" | "light" | "look" | "props" | "model" | "script" | "addEvent" | "timing" | "args" | "direct";
-const PART_LABEL: Record<Part, string> = { add: "Add object", world: "World", scene: "Scene", camera: "Camera at 0 s", lights: "Lights", light: "Light", look: "Look", props: "Properties", model: "Animation", script: "Script", addEvent: "Add event", timing: "Timing", args: "Values", direct: "Direct" };
+export type Part = "add" | "world" | "scene" | "camera" | "lights" | "light" | "look" | "props" | "model" | "script" | "addEvent" | "timing" | "args" | "direct" | "template";
+const PART_LABEL: Record<Part, string> = { add: "Add object", world: "World", scene: "Scene", camera: "Camera at 0 s", lights: "Lights", light: "Light", look: "Look", props: "Properties", model: "Animation", script: "Script", addEvent: "Add event", timing: "Timing", args: "Values", direct: "Direct", template: "Template" };
 
 function draftNote(d: SceneDraft, work: Work | undefined, versions: { id: string }[]): string {
   if (!work || d.baseBlobKey === work.baseKey) return "You closed the editor without saving. Restore the draft to keep working on it, or discard it.";
@@ -907,6 +909,7 @@ function newLook(doc: SceneDoc, id: LookId): Record<string, unknown> {
 const fileDataUrl = (f: File) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(r.error); r.readAsDataURL(f); });
 
 function SceneForm({ doc, edit, part, issues, atNow, onPickLight, onPickCamera, onPickLook, onPickCam, onSeek }: { doc: SceneDoc; edit: Edit; part?: Part; issues: SceneIssue[]; atNow: number; onPickLight: (i: number) => void; onPickCamera: () => void; onPickLook: (id: LookId) => void; onPickCam: (id: string) => void; onSeek: (s: number) => void }) {
+  const libraryHost = useContext(SceneLibraryContext);
   const w = worldOf(doc);
   const env = objOrUndef(w.environment);
   const envInput = useRef<HTMLInputElement>(null);
@@ -950,6 +953,8 @@ function SceneForm({ doc, edit, part, issues, atNow, onPickLight, onPickCamera, 
     </>}
     {(all || part === "world") && <WorldSection doc={doc} edit={edit} all={all} />}
     {(all || part === "direct") && <DirectSection doc={doc} edit={edit} atNow={atNow} onSeek={onSeek} all={all} />}
+    {/* Scene Phase 7 (#362): start from a template, or save the scene as one. */}
+    {(all || part === "template") && <SceneTemplateSection doc={doc} edit={edit} host={libraryHost} all={all} />}
     {(all || part === "lights") && <>
       {all ? <h5><Ic g="light" size={14} /> Lights {defaults && <small>(default lighting)</small>}</h5> : defaults && <p className="v2-abnote">Default lighting: change or add a light to set your own.</p>}
       <div className="v2-sed-picklist" role="list" aria-label="Lights">

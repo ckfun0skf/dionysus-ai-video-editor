@@ -52,7 +52,8 @@ describe("Scene Phase 4 tools", () => {
     expect(mood.ok).toBe(true);
     const blocked = await run(a, "block_action", { clipId, text: BENCHMARK_BLOCKING, at: 0.5 });
     expect(blocked.ok).toBe(true);
-    expect(blocked.json.beats.map((b: { do: string }) => b.do)).toEqual(["walk", "turn", "look", "express", "gesture", "orbit", "say"]);
+    // Scene Phase 7: beats as one-liners "<at>s <who> <do> (<dur>s)".
+    expect(blocked.json.beats.map((b: string) => b.split(" ")[2])).toEqual(["walk", "turn", "look", "express", "gesture", "orbit", "say"]);
     const first = await run(a, "check_scene", { clipId });
     const oof = first.json.problems.filter((c: { kind: string; objects: string[] }) => c.kind === "out-of-frame" && c.objects.includes("hero"));
     expect(oof.length).toBeGreaterThan(0);

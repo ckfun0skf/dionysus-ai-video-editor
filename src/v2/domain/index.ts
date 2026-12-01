@@ -82,6 +82,8 @@ export * from "./sceneWorld";
 export * from "./sceneStarterPack";
 export * from "./sceneWorldEdit";
 export * from "./sceneAssets";
+export * from "./sceneTemplates";
+export * from "./sceneCompact";
 export * from "./pluginManifest";
 export * from "./pluginLocks";
 export * from "./pluginAgent";

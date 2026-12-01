@@ -586,6 +586,78 @@ a Poly Haven dusk sky for reflections: [before](benchmark/phase6-before.jpg) (th
 scene reuses "Ana" and "the village" by name without copying a file: [reuse](benchmark/phase6-reuse.jpg)
 (`src/v2/domain/__fixtures__/benchmarkAssets.ts`).
 
+## Templates and compact reads (Scene Phase 7, #362)
+
+Nothing new in the format: templates produce ordinary `dionysus.scene/1` scenes, and compact reads and diff results are
+how the agent tools answer.
+
+**Scene templates** (`domain/sceneTemplates.ts`): whole starting scenes — set, lighting and mood, world pieces,
+characters in roles, cameras with shots — built from the Phase 6 built-in CC0 set by reference (no file is embedded).
+
+| Template | What is in it | Roles | Cameras |
+|---|---|---|---|
+| `village-street` — Village street at dusk | cobbled street, timber house, cottage, tall house, tavern, lantern post (glow + light), bench, oaks, pine forest, grass, flowers, stream, fireflies, dusk sky | `hero` (walks the street), `elder` (on the bench, watching) | wide, `orbit` (full shot of the hero), `close` (close-up, 50 mm) |
+| `forest-clearing` — Forest clearing | campfire with embers and light, fallen log, tent, rocks, stump, mushrooms, bushes, oaks, tall-pine ring, grass, yellow flowers, dust motes | `ranger`, `friend` (on the log) | wide, `medium`, `close` |
+| `tavern-interior` — Tavern interior | plank floor, walls and beams, bar with shelf and barrels, hearth with fire and sparks, two tables with stools, hanging lanterns, night windows | `keeper` (behind the bar), `patron` (on a stool) | wide, `medium`, `close` |
+| `rooftop-night` — Rooftop at night | slate roof with parapet, chimney, water tank, antenna, lamp, a moonlit town of rooftops below in fog | `watcher` (at the parapet), `visitor` | wide, `over` (over the shoulder), `close` |
+| `beach-golden` — Beach at golden hour | sand terrain, the sea (a wide pond with waves), driftwood, rocks, crooked trees, dune grass, signpost, sunset sky | `walker` (along the shore), `sitter` (on the driftwood) | wide, `full`, `close` |
+| `classroom` — Classroom | blackboard, teacher's desk, two rows of desks and stools, shelf, plant, daylight windows, ceiling lights | `teacher`, `student` (at a desk) | wide, `medium`, `close` |
+
+Overrides (the agent tool `use_template` and the editor take the same):
+
+| Override | Effect |
+|---|---|
+| `timeOfDay` | Relights the template (outdoors: sky, sun, fill, background, exposure as `set_mood`; indoors and sky-less nights: the sun and fill lights only). The template's own time keeps its look as authored. |
+| `timeTo` | The light changes to this time of day from 20 % of the length over 65 % of it (events). Night-only pieces (fireflies, embers) fade in as the light fades, out as it comes back, and are left out by day. |
+| `palette`, `post` | The post grade and preset (as `set_mood`). |
+| `characters` | Fill the roles in order: a name (`"Ana"` → id `ana`, the role's default character), or `{ id?, name?, asset?: a character asset id or "mannequin", use?: a saved character, height?, body? }`. More than the roles stand beside the first; `[]` leaves them empty (cameras framing a role fall back on a set piece). Built-in characters idle and walk with the Universal Animation Library clips; seated roles sit from 0 s and look at the role they watch. |
+| `blocking` | `block_action` text run on the result (from 0.5 s). |
+| `durationSec`, `seed`, `name` | The length (cuts scale with it), another arrangement of the scatters, the scene's name. |
+
+Cameras that frame a role are framed on it at their cut with a `frame` event (so they follow the blocking), and after
+the blocking they are turned to another angle while the checks find the subject hidden or outside the frame.
+
+**Project templates.** Any scene can be saved as a template (`save_asset` kind `template`, or the editor's *Save as
+template…*): a project library entry `{ kind: "template", block: { scene } }` holding the whole scene; its embedded
+models and images go to the project library once and the template refers to them (small script files stay in it).
+`use_template` takes the same overrides — its characters are its roles (a new name renames one, an asset or a saved
+character replaces it and its events and camera subjects follow, fewer characters remove the rest).
+
+**Compact reads.** `get_scene` and `list_scene_objects` answer in one-liners by default:
+
+```text
+house "Timber-framed house": model house-timber at [1.2, 0, -5.2] size 7.9
+hero "Hero": character character-woman at [-5, 0, 0.6] h 1.68 turn 90°
+grass: scatter grass-tall ×5000 size 0.5
+#12 0.5s hero.walkTo path=[[2.51,0,-1.25]]
+#4 2.8s+9.1 sky.sunElevation value=-8 ~inOutSine
+```
+
+— objects, lights, cameras, shots, the world and look in a few lines, the asset ids and the problems (counts and the
+first few); files, functions and calls are left out (`list_scene_objects` names the calls per group of objects).
+`detail` expands one item: an object id (its JSON, a Script's code, its calls with argument types, its events), a
+camera or light id, `post` / `fog` / `sky` / `world`, or an event index (the event and its call's arguments).
+`full: true` gives the Phase 6 answer (the whole scene JSON; every field and call of every object).
+
+**Diff results.** Every edit tool (and `apply_scene_edits`) returns only what changed — `summary` (e.g.
+`+2 (cart, asset:cart.glb) · ~1 (world.post)`), `added`, `changed`, `removed` (object ids; events as
+`#index obj.call@time`; `light:<id>`, `camera:<id>`, `world.<key>`, `file:`, `asset:`, `clip:`) — with the tool's own
+small result (a new id, event indices, beats as one-liners, notes, warnings) and the version, never the whole object or
+scene. JSON results are written without indentation.
+
+**Editor**: Scene › **Template** (desktop form and phone sheet): pick a template (built-in or this project's), time of
+day, light change, palette, post, characters (names in role order) and blocking; *Start from template* replaces the
+scene (asked first when it has objects; one step of the editor's undo); *Save as template…* keeps the scene in the
+project library (one project undo step).
+
+**Token benchmark** (`npm run bench:scene-tokens`, `src/v2/clipTypes/scene/tokenBenchmark.test.ts`): the benchmark shot
+built from its brief through the agent tools, counting calls, characters in and out and images requested
+([report](benchmark/phase7-tokens.md)). The Phase 5/6 flow takes 28 calls, 186,859 result characters and 2 contact
+sheets; the same calls with Phase 7 results 35,346 characters (−81 %); the template flow 2 calls (`use_template` with
+the brief's characters, the light fading to night and the blocking, then `review_scene`), 1,928 result characters
+(−99 %) and 1 contact sheet. Renders: [before](benchmark/phase7-before.jpg) (the Phase 6 shot) and
+[after](benchmark/phase7-after.jpg) (from the template).
+
 ## Validation
 
 `validateScene` reports errors and warnings with JSON paths (`events[3].args.value: must be [x, y, z] numbers.`):
@@ -718,8 +790,8 @@ the schemas) and AI guide RULE 79:
 | Tool | What it does |
 |---|---|
 | `create_scene_clip` | Adds a scene clip on the main track (at `atSec`, or after the last clip) from a scene object / JSON text, or an empty scene. |
-| `get_scene` | The clip's scene (embedded files shortened), its version, clip range and problems. |
-| `list_scene_objects` | Objects with the calls each takes (base, model, own functions) and their arguments; the camera's start values and calls; the lights (index, optional id; `defaultLights` when the scene sets none); events by index. |
+| `get_scene` | Phase 7: one-liners for objects, lights, cameras, events (by index), the world and look, shots, asset ids and problem counts; `detail` expands one item; `full: true`: the clip's scene (embedded files shortened), its version, clip range and every problem. |
+| `list_scene_objects` | Phase 7: objects as one-liners, the call names per group of objects, cameras, lights, look entries and events by index; `detail: <object id>` gives its calls with their arguments; `full: true`: every object with the calls it takes (base, model, own functions) and their arguments, the camera's start values and calls, the lights (`defaultLights` when the scene sets none). |
 | `add_scene_object` | A shape, a `.glb` file (`{ name, dataUrl }`, or since P79 `{ url, name? }`) or a model already in `files`; `id`, `size` and other fields. |
 | `set_scene_object` | Rename (references follow) or set fields (`null` removes one; `functions` replaces the map); since P79 `file` makes the object that model. |
 | `remove_scene_object` | Removes an object and its events. |
@@ -737,10 +809,12 @@ the schemas) and AI guide RULE 79:
 | `list_scene_presets`, `check_scene`, `review_scene`, `draft_scene_from_shot` (Phase 4) | Presets as JSON; the automatic checks; rendered stills as a contact sheet with the checks; a first-draft scene for a storyboard shot (keeps the user's edits on regenerate). |
 | `build_world`, `list_scene_library`, `set_scene_library` (Phase 5) | World pieces from recipes and wind; the starter pack and a scene's embedded files with their licence (see [World building](#world-building-scene-phase-5-354)). |
 | `search_assets`, `use_asset`, `save_asset` (Phase 6) | Search the built-in CC0 set, the project library and Poly Haven; put an asset or a saved character / location / rig into a scene by id or name (a ref, nothing copied); save building blocks and import files into the project library (see [Shared asset library](#shared-asset-library-scene-phase-6-361)). |
+| `use_template`, `list_scene_templates` (Phase 7) | A whole starting scene from a template with overrides, as a new clip or replacing a clip's scene; the templates with their roles (see [Templates and compact reads](#templates-and-compact-reads-scene-phase-7-362)). `save_asset` kind `template` saves a scene as one. |
 | `apply_scene_edits` (P79) | A list of the edits above (`{ tool, …its fields }`, at most 200) applied in order as **one** undo step and one save. All or nothing: if one is refused nothing changes and the error names it (`edits[2] (add_scene_event): …`). |
 
 Every edit is checked with the validator: one that would add an error is refused and changes nothing, and the message
-lists the valid objects, calls or arguments. Each edit (or batch) is one undo step. Event indexes are positions in
+lists the valid objects, calls or arguments. Each edit (or batch) is one undo step and (Phase 7) returns only what
+changed: a summary and the added / changed / removed ids. Event indexes are positions in
 `events` (not time order); the player sorts by time.
 
 **Saving (P79: no version per call).** Edits are saved under the version-save rules (`mode`: `new` or `replace`; an
