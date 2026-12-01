@@ -362,9 +362,12 @@ function sampleGrid(g: TerrainGrid, x: number, z: number): { y: number; slope: n
 }
 
 /** The ground at a world point: the first terrain covering it (world height and slope), else undefined. */
+const terrainLists = new WeakMap<SceneDoc, SceneObject[]>();
 export function terrainAt(doc: SceneDoc, x: number, z: number): { y: number; slope: number; id: string } | undefined {
-  for (const o of objectsOf(doc)) {
-    if (!isObj(o.terrain)) continue;
+  // Scene Phase 9: the terrain objects, once per document (characters ask for the ground every frame).
+  let list = terrainLists.get(doc);
+  if (!list) terrainLists.set(doc, (list = objectsOf(doc).filter((o) => isObj(o.terrain))));
+  for (const o of list) {
     const g = terrainGrid(doc, o);
     const s = g && sampleGrid(g, x, z);
     if (s) return { ...s, id: o.id };

@@ -557,15 +557,16 @@ export function filmShot(input: FilmShotInput, o: { base?: SceneDoc; lib?: Scene
     let d = set.doc;
     const notes = [...set.notes];
     if (o.continuity) { const c = applyContinuity(d, o.continuity); d = c.doc; notes.push(...c.notes); }
-    let beats: { who: string; text: string; at: number }[] = [], skipped: string[] = [], actionEnd = 0;
+    let beats: { who: string; text: string; at: number }[] = [], skipped: string[] = [], actionEnd = 0, camTurns: { who: string; at: number }[] = [];
     if (input.action?.trim()) {
       const b = blockAction(d, { text: input.action, at: 0.5 });
       if ("error" in b) return fail(`action: ${b.error}`);
       d = b.doc; actionEnd = b.endSec;
       beats = b.beats.map((x) => ({ who: x.beat.who, at: x.at, text: `${x.at}s ${x.beat.who} ${x.beat.do}${x.beat.target !== undefined ? ` ${typeof x.beat.target === "string" ? x.beat.target : JSON.stringify(x.beat.target)}` : ""}${x.dur ? ` (${x.dur}s)` : ""}` }));
       skipped = b.skipped.map((s) => `"${s.text}": ${s.why}`);
+      camTurns = b.beats.filter((x) => x.beat.do === "turn" && typeof x.beat.target === "string" && /^(the\s+)?(camera|us|viewer|lens|cam)$/i.test(x.beat.target.trim())).map((x) => ({ who: x.beat.who, at: x.at }));
     }
-    return { set, d, notes, beats, skipped, actionEnd };
+    return { set, d, notes, beats, skipped, actionEnd, camTurns };
   };
   let b = build(num(input.durationSec) ? input.durationSec : undefined);
   if ("error" in b) return b;
@@ -589,9 +590,11 @@ export function filmShot(input: FilmShotInput, o: { base?: SceneDoc; lib?: Scene
     d = lay.doc; notes.push("No camera plan: a wide shot, then a medium shot of the subject.");
   }
 
+  // Scene Phase 9 (#364): "turns to camera" faces the camera that shows the turn (blocking ran before the cameras).
+  d = aimCameraTurns(d, b.camTurns);
   // Review in words, fix, review again.
   const r = reviewAndFix(d, { aspect: o.aspect, lengthFree });
-  d = r.doc;
+  d = aimCameraTurns(r.doc, b.camTurns);
   const errors = validateScene(d).filter((i) => i.level === "error");
   if (errors.length) return fail(`The shot would not be valid: ${errors.slice(0, 4).map((i) => `${i.path}: ${i.message}`).join(" ")}`);
   const shots = sceneShots(d);
@@ -607,6 +610,16 @@ export function filmShot(input: FilmShotInput, o: { base?: SceneDoc; lib?: Scene
     ...(b.skipped.length || plan.skipped.length ? { skipped: [...b.skipped, ...plan.skipped.map((s) => `camera "${s}": not a shot or move I know`)] } : {}),
     notes, ...(subject ? { subject } : {}), ...(endsAt ? { endsAt } : {}), checked: r.checked,
   } };
+}
+/** Scene Phase 9: point each turn-to-camera at the camera on screen when the turn ends (cameras laid out and fixed). */
+function aimCameraTurns(doc: SceneDoc, turns: { who: string; at: number }[]): SceneDoc {
+  if (!turns.length) return doc;
+  const events = eventsOf(doc).map((e) => {
+    if (e.call !== "turnTo" || !turns.some((x) => x.who === e.obj && Math.abs(x.at - e.at) < 1e-3)) return e;
+    const p = stateAt(doc, e.at + (num(e.dur) ? e.dur : 0.6)).camera.position;
+    return { ...e, args: { ...(isObj(e.args) ? e.args : {}), target: [r3(p[0]), r3(p[1]), r3(p[2])] as Vec3 } };
+  });
+  return { ...doc, events };
 }
 const findTemplateTime = (ref: string, lib: SceneLibraryStore | undefined) => { const t = findSceneTemplate(ref, lib); return t?.kind === "builtin" ? t.spec.timeOfDay : undefined; };
 

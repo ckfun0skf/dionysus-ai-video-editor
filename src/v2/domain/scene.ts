@@ -1651,7 +1651,7 @@ function characterStateAt(doc: SceneDoc, o: SceneObject & { character: SceneChar
 
 /** Scene Phase 9 (#364): the ground under a point for foot IK — the terrain's height and slope there when the point is on it, else flat at the point's height. */
 function groundPlane(doc: SceneDoc, p: Vec3): { y: number; gx: number; gz: number } {
-  const g = terrainAt(doc, p[0], p[2]);
+  const g = hasTerrain(doc) ? terrainAt(doc, p[0], p[2]) : undefined;
   const r = (n: number) => Math.round(n * 1e4) / 1e4;
   if (!g || Math.abs(g.y - p[1]) > 0.05) return { y: r(p[1]), gx: 0, gz: 0 };
   const e = 0.25, at = (x: number, z: number) => terrainAt(doc, x, z)?.y ?? g.y;
@@ -1659,10 +1659,23 @@ function groundPlane(doc: SceneDoc, p: Vec3): { y: number; gx: number; gz: numbe
 }
 
 /** Scene Phase 9: a character with acting.ground stands on the terrain wherever it goes (when it was placed on it). */
+const terrainDocs = new WeakMap<SceneDoc, boolean>(), snapDocs = new WeakMap<SceneDoc, WeakMap<SceneObject, boolean>>();
+/** Whether a document has a terrain (cached per document: documents are not mutated). */
+const hasTerrain = (doc: SceneDoc) => {
+  let v = terrainDocs.get(doc);
+  if (v === undefined) terrainDocs.set(doc, (v = (Array.isArray(doc.objects) ? doc.objects : []).some((x) => isObj(x) && isObj(x.terrain))));
+  return v;
+};
 function groundSnap(doc: SceneDoc, o: SceneObject, p: Vec3): Vec3 {
-  if (!isCharacter(o) || !actingOf(o.character).ground) return p;
-  const base = objBase(o).position, g0 = terrainAt(doc, base[0], base[2]);
-  if (!g0 || Math.abs(base[1] - g0.y) > 0.5) return p;
+  if (!isCharacter(o) || !hasTerrain(doc)) return p;
+  let snaps = snapDocs.get(doc);
+  if (!snaps) snapDocs.set(doc, (snaps = new WeakMap()));
+  let on = snaps.get(o);
+  if (on === undefined) {
+    const base = objBase(o).position, g0 = actingOf(o.character).ground ? terrainAt(doc, base[0], base[2]) : undefined;
+    snaps.set(o, (on = !!g0 && Math.abs(base[1] - g0.y) <= 0.5));
+  }
+  if (!on) return p;
   const g = terrainAt(doc, p[0], p[2]);
   return g ? [p[0], Math.round(g.y * 1e4) / 1e4, p[2]] : p;
 }

@@ -50,7 +50,7 @@ describe("Scene Phase 9: format", () => {
       { at: 5, obj: "hero", call: "sit", args: { seat: [0, 0, 0], pose: "relaxed" } },
       { at: 6, obj: "hero", call: "expression", args: { value: { laugh: 1, worried: 0.2 } } },
     ]))).toEqual([]);
-    expect(errors(doc([{ id: "hero", character: { acting: "yes", mood: "grumpy" } }]))).toEqual([
+    expect(errors(doc([{ id: "hero", character: { acting: "yes", mood: "grumpy" } as never }]))).toEqual([
       expect.stringContaining("objects[0].character.acting: must be true / false"), expect.stringContaining("objects[0].character.mood: must be one of neutral"),
     ]);
     const bad = errors(doc(objs, [

@@ -810,6 +810,8 @@ event and `walkTo { mood: "nervous" }`), and new beats: *listens (to X)*, *laugh
 gets nervous …* (a mood). For acting characters, a line or *talks to* someone makes the speaker look at them and talk
 with the hands while the other looks back, listens and nods; *points at X* aims the arm (`reach` point).
 
+**Benchmark** (rendered in Chrome through the agent tools): the benchmark set and cast filmed with one `film_shot` call — the hero walks happily to the elder, they talk (each looks at the other, talks with the hands, listens and nods), she laughs, walks to the lantern, turns to the camera that shows her, smiles and waves: [before](benchmark/phase9-before.jpg) (Phase 8 code: the lines are skipped, no conversation), [after](benchmark/phase9-after.jpg), and [the conversation](benchmark/phase9-conversation.jpg) from a review two-shot. On a hill (`film_shot` with a `scene` brief and a terrain rising 11°): [before](benchmark/phase9-slope-before.jpg) the walker sinks into the slope; [after](benchmark/phase9-slope-after.jpg) she walks up it on the ground and turns and waves there. Revisited frames are byte-identical (the same times rendered, then reversed, then again).
+
 **Editor**: a character's **Acting** check box (and its parts) and **Mood**; the event form has `mood`, `reach`,
 `give`, the walk's mood and the sit pose; the expression fields list the blended expressions.
 
