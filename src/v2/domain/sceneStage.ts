@@ -28,6 +28,7 @@ import { addAssetRef, assetRefBounds, findSceneAsset, isAssetRefValue, sceneFile
 import { addWorldPiece, worldRecipe, WORLD_RECIPES } from "./sceneWorldEdit";
 import { focalToFov, framePose, SHOT_ANGLES, SHOT_HEIGHTS, SHOT_SIZES, type SceneShotAngle, type SceneShotHeight, type SceneShotSize } from "./sceneCamera";
 import { floorPath, walkProfile } from "./sceneCharacter";
+import { actingOf, adverbOf, isMood, moodOfWord, walkSpeedOf, type SceneMood } from "./sceneActing";
 import { scriptDataUrl } from "./sceneScriptCode";
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -663,7 +664,7 @@ export function stageScene(doc: SceneDoc, brief: StageBrief, opts: { replace?: b
     const yaw = facingOf(d, c.facing, [at.x, at.z], 0);
     const o: SceneObject = {
       id, ...(c.name ? { name: c.name } : {}), position: vr([at.error ? 0 : at.x, 0, at.error ? 0 : at.z]), ...(yaw ? { rotation: [0, r3(yaw), 0] as Vec3 } : {}),
-      character: { body: { height: h, cloth: palette[i % palette.length], ...(isObj(c.body) ? c.body : {}) } },
+      character: { body: { height: h, cloth: palette[i % palette.length], ...(isObj(c.body) ? c.body : {}) }, acting: true },
       ...(typeof c.model === "string" ? { model: c.model, size: h } : {}),
       ...(style === "toon" ? { material: { type: "toon", steps: 3, outline: { width: 0.008 }, rim: { color: "#ffd0a0", strength: 0.25, power: 4 } } } : {}),
     };
@@ -750,11 +751,15 @@ function wideView(doc: SceneDoc, fov = 40): { position: Vec3; target: Vec3 } {
 
 // ------------------------------------------------------------------------------------------------ blocking
 
-export const BEAT_ACTIONS = ["walk", "run", "turn", "look", "sit", "stand", "gesture", "say", "express", "pickUp", "drop", "push", "pull", "zoom", "orbit", "follow", "frame", "crane", "truck", "rack", "handheld", "cut"] as const;
+export const BEAT_ACTIONS = ["walk", "run", "turn", "look", "sit", "stand", "gesture", "say", "express", "pickUp", "drop", "mood", "touch", "give", "push", "pull", "zoom", "orbit", "follow", "frame", "crane", "truck", "rack", "handheld", "cut"] as const;
 export type BeatAction = (typeof BEAT_ACTIONS)[number];
 export interface Beat {
   who: string; do: BeatAction; target?: string | Vec3; text?: string; clip?: string; shot?: SceneShotSize; angle?: SceneShotAngle; height?: SceneShotHeight;
   distance?: number; degrees?: number; value?: Record<string, number>; speed?: number;
+  /** Scene Phase 9 (#364): how it is done — a mood ("nervous", from an adverb like "nervously") picks the clip variant and the face. */
+  mood?: SceneMood;
+  /** Scene Phase 9: give: who gets the object. */
+  to?: string;
   /** Start at this scene time (else after the previous beat). */
   at?: number; dur?: number;
   /** Start together with the previous beat ("as …", "while …"). */
@@ -829,8 +834,11 @@ function parseClause(doc: SceneDoc, clause: string, prevWho: string | undefined,
   who ??= prevWho;
   if (!who) return { why: "No one to do it: start with an object id, a character's name or \"camera\"." };
   const isCam = who === SCENE_CAMERA || sceneCameraDefs(doc).some((x) => x.id === who);
-  const r = rest.trim().replace(/[.!?]+$/, "");
-  const b = (x: Omit<Beat, "who">): { beat: Beat } => ({ beat: { who, ...x, ...(withPrev ? { with: true } : {}) } });
+  let r = rest.trim().replace(/[.!?]+$/, "");
+  // Scene Phase 9 (#364): an acting adverb ("nervously", "angrily", "in a hurry") colours a character's beat.
+  let mood: SceneMood | undefined;
+  if (who !== SCENE_CAMERA && !sceneCameraDefs(doc).some((x) => x.id === who)) { const a = adverbOf(r); if (a.mood) { mood = a.mood; r = a.rest; } }
+  const b = (x: Omit<Beat, "who">): { beat: Beat } => ({ beat: { who, ...x, ...(mood && x.do !== "mood" ? { mood } : {}), ...(withPrev ? { with: true } : {}) } });
   let m: RegExpExecArray | null;
   if (isCam) {
     if ((m = /^(?:slowly\s+)?(?:pushes|pushing|dollies|dolly|moves|creeps|tracks)\s+(in|forward|closer)(?:\s+(?:on|to|towards?)\s+(.+))?/i.exec(r))) return b({ do: "push", ...(m[2] ? { target: m[2] } : {}) });
@@ -857,13 +865,27 @@ function parseClause(doc: SceneDoc, clause: string, prevWho: string | undefined,
   if ((m = /^(?:sits?|sat)(?:\s+down)?(?:\s+(?:on|at|in)\s+(.+))?$/i.exec(r))) return b({ do: "sit", ...(m[1] ? { target: m[1] } : {}) });
   if (/^(?:stands?|gets?|rises?)(?:\s+up)?$/i.test(r)) return b({ do: "stand" });
   if ((m = /^(waves?|nods?|points?)(?:\s+(?:at|to|towards?)\s+(.+))?/i.exec(r))) return b({ do: "gesture", clip: m[1].toLowerCase().replace(/s$/, ""), ...(m[2] ? { target: m[2] } : {}) });
-  if ((m = /^(?:says?|said|shouts?|whispers?|asks?|calls?(?:\s+out)?|replies|answers)\s*(?:to\s+\w+\s*)?[:,]?\s*["“](.+?)["”]/i.exec(r))) return b({ do: "say", text: m[1] });
+  if ((m = /^(?:says?|said|shouts?|whispers?|asks?|calls?(?:\s+out)?|replies|answers)\s*(?:to\s+(\w+)\s*)?[:,]?\s*["“](.+?)["”]/i.exec(r))) return b({ do: "say", text: m[2], ...(m[1] ? { target: m[1] } : {}) });
   if ((m = /^(?:says?|shouts?|whispers?|asks?)\s+(.+)/i.exec(r))) return b({ do: "say", text: m[1] });
-  if (/^(?:talks|speaks|chats|explains)/i.test(r)) return b({ do: "gesture", clip: "talk", dur: 3 });
+  if ((m = /^(?:talks|speaks|chats|explains)(?:\s+(?:to|with)\s+(.+))?/i.exec(r))) return b({ do: "gesture", clip: "talk", dur: 3, ...(m[1] ? { target: m[1] } : {}) });
+  // Scene Phase 9: reactions, listening, giving and touching.
+  if ((m = /^(?:laughs?|chuckles?|giggles?)(?:\s+(?:at|with)\s+(.+))?/i.exec(r))) return b({ do: "gesture", clip: "laugh", value: { laugh: 1 }, ...(m[1] ? { target: m[1] } : {}) });
+  if (/^shrugs?/i.test(r)) return b({ do: "gesture", clip: "shrug" });
+  if (/^shakes?\s+(?:his|her|their|its)?\s*head/i.test(r)) return b({ do: "gesture", clip: "shake" });
+  if (/^(?:gasps?|jumps?|flinches?|starts?|is\s+startled|looks?\s+surprised)/i.test(r)) return b({ do: "gesture", clip: "surprise", value: { surprised: 1 } });
+  if ((m = /^(?:listens?)(?:\s+(?:to|at)\s+(.+))?/i.exec(r))) return b({ do: "gesture", clip: "listen", dur: 3, ...(m[1] ? { target: m[1] } : {}) });
+  if (/^(?:thinks?|ponders?|wonders?|considers?)/i.test(r)) return b({ do: "gesture", clip: "think", dur: 3, value: { thinking: 0.8 } });
+  if (/^(?:crosses|folds)\s+(?:his|her|their)?\s*arms/i.test(r)) return b({ do: "gesture", clip: "crossArms", dur: 3 });
+  if (/^(?:puts?|places?)\s+(?:his|her|their)?\s*hands\s+on\s+(?:his|her|their)?\s*hips/i.test(r)) return b({ do: "gesture", clip: "handsOnHips", dur: 3 });
+  if ((m = /^(?:gives?|hands?|passes?|offers?)\s+(.+?)\s+(?:to|over to)\s+(.+)$/i.exec(r))) return b({ do: "give", target: m[1], to: m[2] });
+  if ((m = /^(?:touches|taps|pats|reaches\s+(?:for|out\s+to|towards?))\s+(.+)/i.exec(r))) return b({ do: "touch", target: m[1] });
   if ((m = /^(?:picks?|lifts?)\s+up\s+(.+)|^(?:picks?|lifts?|grabs?|takes?)\s+(.+?)(?:\s+up)?$/i.exec(r))) return b({ do: "pickUp", target: m[1] ?? m[2] });
   if ((m = /^(?:drops?|puts?\s+down|sets?\s+down|places?)\s+(.+)/i.exec(r))) return b({ do: "drop", target: m[1].replace(/\s+(down|on .*)$/i, "") });
   if ((m = /^(?:looks?\s+|becomes?\s+|is\s+)?(smiles?|grins?|laughs?|frowns?|cries|scowls|glares|gasps|relaxes|happy|sad|angry|surprised|relaxed)/i.exec(r))) return b({ do: "express", value: { [EXPRESS[m[1].toLowerCase()] ?? "happy"]: 1 } });
-  return { why: `"${r}" is not an action I know: walk / run to, turn to, look at, sit (on), stand up, wave / nod / point (at), says "…", talks, picks up, drops, smiles / frowns / looks surprised.` };
+  // Scene Phase 9: a mood ("becomes nervous", "looks tired", "gets angry"), or a bare adverb clause ("nervously").
+  if ((m = /^(?:becomes?|gets?|grows?|looks?|seems?|is|feels?)\s+(?:very\s+|a\s+bit\s+|more\s+)?(\w+)$/i.exec(r)) && moodOfWord(m[1])) return { beat: { who, do: "mood", mood: moodOfWord(m[1])!, ...(withPrev ? { with: true } : {}) } };
+  if (!r && mood) return { beat: { who, do: "mood", mood, ...(withPrev ? { with: true } : {}) } };
+  return { why: `"${r}" is not an action I know: walk / run to, turn to, look at, sit (on), stand up, wave / nod / point (at), says "…", talks, listens, laughs, shrugs, shakes head, thinks, gives X to Y, touches, picks up, drops, smiles / frowns / looks surprised, becomes nervous (moods); adverbs like nervously, angrily, tiredly colour a beat.` };
 }
 
 /** Parse blocking text into beats (and the clauses that were not understood). */
@@ -889,6 +911,27 @@ export function parseBlocking(doc: SceneDoc, text: string): { beats: (Beat & { s
     } else skipped.push({ text: clause, why: r.why! });
   }
   return { beats, skipped };
+}
+
+/** Scene Phase 9: a character's mood at `at` (its latest mood event, else its starting mood). */
+function moodNow(doc: SceneDoc, id: string, at: number): string {
+  const e = eventsOf(doc).filter((x) => x.obj === id && x.call === "mood" && x.at <= at).pop();
+  if (e && isObj(e.args) && isMood(e.args.value)) return e.args.value;
+  const o = objectsOf(doc).find((x) => x.id === id);
+  return o && isObj(o.character) && isMood(o.character.mood) ? o.character.mood : "neutral";
+}
+/** Scene Phase 9: what a character last turned its head to (its latest lookAt target at `at`). */
+function lastLook(doc: SceneDoc, id: string, at: number): unknown {
+  const e = eventsOf(doc).filter((x) => x.obj === id && x.call === "lookAt" && x.at <= at).pop();
+  return e && isObj(e.args) ? e.args.target : undefined;
+}
+/** Scene Phase 9: the nearest other character within `max` metres at `at`. */
+function nearestCharacter(doc: SceneDoc, id: string, at: number, max: number): string | undefined {
+  const st = stateAt(doc, at), me = st.objects.find((x) => x.id === id);
+  if (!me) return undefined;
+  const others = objectsOf(doc).filter((o) => o.id !== id && isCharacterObj(o)).map((o) => ({ id: o.id, s: st.objects.find((x) => x.id === o.id) }))
+    .filter((x) => x.s).map((x) => ({ id: x.id, d: Math.hypot(x.s!.position[0] - me.position[0], x.s!.position[2] - me.position[2]) })).filter((x) => x.d <= max).sort((a, b) => a.d - b.d);
+  return others[0]?.id;
 }
 
 /** A point or object id for a target: [x, y, z] or a resolved id. */
@@ -962,15 +1005,27 @@ export function blockAction(doc: SceneDoc, input: { text?: string; beats?: Beat[
     if (!isCam) {
       if (!obj || !isCharacterObj(obj)) { skipped.push({ text: label, why: `"${who}" is not a character (only characters walk, turn, sit and speak; give an object props { character: {} }).` }); continue; }
       const here = stateAt(d, start).objects.find((o) => o.id === who)!;
+      // Scene Phase 9 (#364): characters that act get listening partners, reaching hands and pick-up bends; a beat's
+      // mood (an adverb) comes first, unless the character is in that mood already.
+      const acted = Object.values(actingOf(isObj(obj.character) ? obj.character : undefined)).some(Boolean);
+      if (beat.mood && isMood(beat.mood) && beat.do !== "mood" && moodNow(d, who, start) !== beat.mood) add({ at: start, obj: who, call: "mood", args: { value: beat.mood }, dur: 0.5 });
+      const lookOnce = (from: string, to: string, at: number) => { if (lastLook(d, from, at) !== to) add({ at, obj: from, call: "lookAt", args: { target: to }, dur: 0.5, ease: "inOutSine" }); };
+      const listener = (t: unknown) => { const id = typeof t === "string" ? t : undefined; const x = id ? objectsOf(d).find((o) => o.id === id) : undefined; return x && x.id !== who && isCharacterObj(x) ? x.id : undefined; };
+      // The one spoken to listens: looks at the speaker, the listening idle, a nod near the end.
+      const listen = (id: string, at: number, len: number) => {
+        lookOnce(id, who, at);
+        add({ at, obj: id, call: "gesture", args: { clip: "listen" }, dur: roundSec(Math.max(1, len)) });
+        if (len >= 1.6) add({ at: roundSec(at + Math.max(0.8, len - 1.3)), obj: id, call: "gesture", args: { clip: "nod" } });
+      };
       switch (beat.do) {
         case "walk": case "run": {
           if (T === undefined) { skipped.push({ text: label, why: "Walk where? Give a target (an object, a character or [x, y, z])." }); continue; }
           const p = approachPoint(d, here.position, T, start);
           if (!p) { skipped.push({ text: label, why: "That target can't be reached." }); continue; }
-          const speed = num(beat.speed) && beat.speed > 0 ? beat.speed : beat.do === "run" ? 3.6 : 1.3;
+          const speed = walkSpeedOf({ speed: beat.speed, mood: beat.mood }, beat.do === "run");
           const len = floorPath(here.position, [p]).len;
           if (len < 0.05) { notes.push(`${who} is already at ${typeof T === "string" ? T : "that point"}.`); continue; }
-          ev(beat.do === "run" ? "runTo" : "walkTo", { path: [p], ...(num(beat.speed) ? { speed } : {}) });
+          ev(beat.do === "run" ? "runTo" : "walkTo", { path: [p], ...(num(beat.speed) ? { speed } : {}), ...(beat.mood ? { mood: beat.mood } : {}) });
           dur = walkProfile(len, speed).total;
           break;
         }
@@ -988,17 +1043,65 @@ export function blockAction(doc: SceneDoc, input: { text?: string; beats?: Beat[
         case "gesture": {
           const clip = beat.clip ?? "wave";
           if (typeof T === "string" || isVec3(T)) add({ at: start, obj: who, call: "lookAt", args: { target: T }, dur: 0.5, ease: "inOutSine" });
+          // Phase 9: pointing at something aims the arm at it (arm IK).
+          if (clip === "point" && acted && T !== undefined && T !== SCENE_CAMERA) {
+            add({ at: start, obj: who, call: "reach", args: { target: T, mode: "point" }, dur: 0.45 });
+            add({ at: roundSec(start + 1.6), obj: who, call: "reach", args: { target: T, mode: "point", weight: 0 }, dur: 0.45 });
+            dur = 2.05; break;
+          }
           dur = num(beat.dur) ? beat.dur : sceneClipInfo(d, clip).length;
-          ev("gesture", { clip }, num(beat.dur) ? beat.dur : undefined); break;
+          ev("gesture", { clip }, num(beat.dur) ? beat.dur : undefined);
+          // A reaction's face comes with it and fades after.
+          if (isObj(beat.value)) {
+            add({ at: start, obj: who, call: "expression", args: { value: beat.value }, dur: 0.3 });
+            add({ at: roundSec(start + dur), obj: who, call: "expression", args: { value: Object.fromEntries(Object.keys(beat.value).map((k2) => [k2, 0])) }, dur: 0.6 });
+          }
+          const l = acted && clip === "talk" ? listener(T) : undefined;
+          if (l) listen(l, start, dur);
+          break;
         }
         case "say": {
           const text = String(beat.text ?? "").trim();
           if (!text) { skipped.push({ text: label, why: "Say what? Give the line in quotes." }); continue; }
           dur = num(beat.dur) ? beat.dur : Math.max(0.8, r3(text.split(/\s+/).length * 0.38));
-          ev("speak", { text }, dur); break;
+          ev("speak", { text }, dur);
+          // Phase 9: a line to someone (named, or the nearest character): the speaker looks at them and talks with
+          // the hands, they listen.
+          if (acted) {
+            const to = listener(T) ?? nearestCharacter(d, who, start, 8);
+            if (to) { lookOnce(who, to, start); add({ at: start, obj: who, call: "gesture", args: { clip: "talk" }, dur: roundSec(Math.max(1, dur)) }); listen(to, start, dur); }
+          }
+          break;
+        }
+        case "mood": {
+          if (!isMood(beat.mood)) { skipped.push({ text: label, why: "Which mood? (happy, sad, angry, nervous, tired, …)" }); continue; }
+          ev("mood", { value: beat.mood }, 0.5); dur = 0; break;
+        }
+        case "touch": {
+          if (T === undefined || T === SCENE_CAMERA) { skipped.push({ text: label, why: "Touch what?" }); continue; }
+          const p = targetPoint(d, T, start);
+          if (p && Math.hypot(p[0] - here.position[0], p[2] - here.position[2]) > 1.1) { skipped.push({ text: label, why: `${typeof T === "string" ? T : "That point"} is out of reach: walk to it first.` }); continue; }
+          lookOnce(who, typeof T === "string" ? T : who, start);
+          add({ at: start, obj: who, call: "reach", args: { target: T, mode: "touch" }, dur: 0.5 });
+          add({ at: roundSec(start + 1.3), obj: who, call: "reach", args: { target: T, mode: "touch", weight: 0 }, dur: 0.45 });
+          dur = 1.75; break;
+        }
+        case "give": {
+          const to = listener(beat.to !== undefined ? resolveTarget(d, String(beat.to)) : undefined);
+          if (typeof T !== "string" || !to) { skipped.push({ text: label, why: "Give what to whom? (gives <object> to <character>)" }); continue; }
+          let at0 = start;
+          if (stateAt(d, start).objects.find((x) => x.id === T)?.held?.by !== who) {
+            const p = targetPoint(d, T, start);
+            if (!p || Math.hypot(p[0] - here.position[0], p[2] - here.position[2]) > 1.3) { skipped.push({ text: label, why: `${who} doesn't hold ${T}: pick it up first.` }); continue; }
+            add({ at: start, obj: who, call: "pickUp", args: { object: T } });
+            at0 = roundSec(start + (acted ? 1.8 : 0.8));
+          }
+          lookOnce(who, to, at0); lookOnce(to, who, at0);
+          add({ at: at0, obj: who, call: "give", args: { object: T, to } });
+          dur = r3(at0 - start + 1.3); break;
         }
         case "express": dur = num(beat.dur) ? beat.dur : 0.5; ev("expression", { value: isObj(beat.value) ? beat.value : { happy: 1 } }, dur); break;
-        case "pickUp": { if (typeof T !== "string") { skipped.push({ text: label, why: "Pick up which object?" }); continue; } dur = 0.8; ev("pickUp", { object: T }); break; }
+        case "pickUp": { if (typeof T !== "string") { skipped.push({ text: label, why: "Pick up which object?" }); continue; } dur = acted ? 1.8 : 0.8; ev("pickUp", { object: T }); break; }
         case "drop": { if (typeof T !== "string") { skipped.push({ text: label, why: "Drop which object?" }); continue; } dur = 0.6; ev("drop", { object: T }); break; }
         default: skipped.push({ text: label, why: `A character can't "${beat.do}" (that is a camera move).` }); continue;
       }

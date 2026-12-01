@@ -234,7 +234,6 @@ function applyPose(n, pose) {
     for (const b of HB) { const node = c.bone(b); if (node) node.quaternion.copy(pose.q[b] || qTmp.identity()); }
     const hips = c.bone("hips");
     if (hips) hips.position.copy(c.hipsRest).addScaledVector(pose.hips, c.hipsScale);
-    if (c.kind === "vrm") c.vrm.humanoid.update();
     return;
   }
   // A GLB rig: each bone's world rotation = normalized world × its rest world rotation (relative to the model root).
@@ -263,8 +262,9 @@ function applyPose(n, pose) {
 const EXPR_ALIASES = { happy: ["happy", "joy", "smile", "fun"], angry: ["angry", "anger"], sad: ["sad", "sorrow"], surprised: ["surprised", "surprise"],
   relaxed: ["relaxed", "relax"], blink: ["blink", "eyesclosed", "eyeclose", "eye_close"], aa: ["aa", "a", "viseme_aa", "mouth_a"], ih: ["ih", "i", "viseme_i", "mouth_i"],
   ou: ["ou", "u", "viseme_u", "mouth_u"], ee: ["ee", "e", "viseme_e", "mouth_e"], oh: ["oh", "o", "viseme_o", "mouth_o"] };
-function applyFace(n, ex) {
+function applyFace(n, ex, face) {
   const c = n.char;
+  if (c.kind === "mannequin" && face && c.face.v2) { applyFaceV2(c, face); return; }
   if (c.kind === "vrm") {
     const em = c.vrm.expressionManager; if (!em) return;
     for (const k in EXPR_ALIASES) { try { em.setValue(k, ex[k] || 0); } catch (_) {} }
@@ -288,11 +288,152 @@ function applyFace(n, ex) {
     void dict;
   }
 }
+// Scene Phase 9 (#364): the mannequin's expressive face from its channels (domain/sceneActing.ts faceChannels): lids
+// and happy-eye arcs, brows that rise, knit and tilt one-sided, a mouth that opens, widens and rounds, a smile or frown
+// that can be one-sided, and blush.
+function applyFaceV2(c, ch) {
+  const f = c.face, s = c.height / 1.7;
+  const sq = ch.squint * (1 - Math.min(1, ch.lid * 1.5));
+  for (const [i, e] of f.eyes.entries()) {
+    e.scale.set(1 + ch.wide * 0.25, Math.max(0.07, (1 - ch.lid * 0.93) * (1 + ch.wide * 0.4) * (1 - sq * 0.6)), 1);
+    e.visible = sq < 0.5;
+    f.arcs[i].visible = sq >= 0.5;
+    f.arcs[i].scale.set(1, 0.6 + sq * 0.5, 1);
+  }
+  for (const [i, b] of f.brows.entries()) {
+    const side = i ? 1 : -1, r = f.browRest[i];
+    b.position.set(r.x, r.y + (ch.browUp + (side > 0 ? ch.browAsym : -ch.browAsym * 0.3)) * 0.014 * s, r.z);
+    b.rotation.z = side * (-ch.browInner * 0.45);
+  }
+  const open = ch.open;
+  f.mouth.scale.set(Math.max(0.45, 1 + ch.wide2 * 0.45), Math.max(0.12, 0.28 + open * 1.7), 1);
+  f.mouth.position.y = f.mouthRest.y - open * 0.008 * s;
+  f.smile.visible = open < 0.3 && Math.abs(ch.smile) > 0.04;
+  f.smile.scale.set(1 + Math.max(0, ch.wide2) * 0.3, Math.max(0.05, Math.abs(ch.smile)), 1);
+  f.smile.rotation.z = (ch.smile >= 0 ? Math.PI : 0) + ch.smileAsym * 0.3;
+  f.mouth.visible = open >= 0.12 || !f.smile.visible;
+  for (const b of f.blush) { b.material.opacity = ch.blush * 0.6; b.visible = ch.blush > 0.01; }
+}
 function poseCharacter(n, cs) {
   const pose = blendLayers(cs.layers || []);
+  if (cs.posture) applyPosture(pose, cs.posture);
   applyHeadLook(n, pose, cs.look);
   applyPose(n, pose);
-  applyFace(n, cs.expressions || {});
+  // Scene Phase 9 (#364): feet planted on the ground (foot IK), hands reaching (arm IK), eyes aimed; all from this frame.
+  if (cs.ground) plantFeet(n, cs.ground);
+  if (cs.hands) for (const h of cs.hands) reachHand(n, h);
+  if (cs.eyes) aimEyes(n, cs.eyes);
+  if (n.char.kind === "vrm") n.char.vrm.humanoid.update();
+  applyFace(n, cs.expressions || {}, cs.face);
+}
+// Scene Phase 9: the mood's posture, degrees added to bones after the clips are blended.
+function applyPosture(pose, posture) {
+  for (const b in posture) {
+    const v = posture[b];
+    const add = new THREE.Quaternion().setFromEuler(qE.set(v[0] * D, v[1] * D, v[2] * D, "XYZ"));
+    pose.q[b] = (pose.q[b] || new THREE.Quaternion()).multiply(add);
+  }
+}
+const wq = (x) => x.getWorldQuaternion(new THREE.Quaternion());
+const wp = (x) => x.getWorldPosition(new THREE.Vector3());
+function setWorldQ(x, q) { const p = x.parent ? wq(x.parent) : new THREE.Quaternion(); x.quaternion.copy(p.invert().multiply(q)); x.updateMatrixWorld(true); }
+// Two-bone IK (thigh-knee-ankle, shoulder-elbow-wrist): bend the middle joint so the end is as far from the root as the
+// target, then turn the root so the end points at it. axis0: the bend axis when the limb is straight. weight blends
+// the solved local rotations with the clip's.
+function twoBone(A, B, C, target, axis0, weight) {
+  const la0 = A.quaternion.clone(), lb0 = B.quaternion.clone(), qb0 = wq(B), qa0 = wq(A);
+  const a = wp(A), b = wp(B), c = wp(C);
+  const ab = b.clone().sub(a), bc = c.clone().sub(b), lA = ab.length(), lB = bc.length();
+  if (lA < 1e-5 || lB < 1e-5) return;
+  const d = Math.min(lA + lB - 1e-4, Math.max(Math.abs(lA - lB) + 1e-4, target.distanceTo(a)));
+  const axis = new THREE.Vector3().crossVectors(ab, bc);
+  if (axis.lengthSq() < 1e-10) axis.copy(axis0);
+  axis.normalize();
+  const want = Math.PI - Math.acos(Math.min(1, Math.max(-1, (lA * lA + lB * lB - d * d) / (2 * lA * lB))));
+  setWorldQ(B, new THREE.Quaternion().setFromAxisAngle(axis, want - ab.angleTo(bc)).multiply(qb0));
+  const c2 = wp(C).sub(a), t2 = target.clone().sub(a);
+  if (c2.lengthSq() > 1e-10 && t2.lengthSq() > 1e-10) setWorldQ(A, new THREE.Quaternion().setFromUnitVectors(c2.normalize(), t2.normalize()).multiply(qa0));
+  if (weight < 1) { A.quaternion.copy(la0.slerp(A.quaternion, weight)); B.quaternion.copy(lb0.slerp(B.quaternion, weight)); A.updateMatrixWorld(true); }
+}
+// Foot IK: each foot goes to the ground under it (the terrain's plane at the character) plus the clip's lift of that
+// foot (lifts under 4 cm, and sinking, go to the ground: no floating or sliding into it); the hips drop (or rise) by
+// what the lower foot needs so both legs reach; planted feet lie flat on the slope.
+function plantFeet(n, g) {
+  const c = n.char, root = n.node, hips = c.bone("hips");
+  if (!hips || !(c.ankleRest > 0)) return;
+  root.updateMatrixWorld(true);
+  const legs = [["leftUpperLeg", "leftLowerLeg", "leftFoot"], ["rightUpperLeg", "rightLowerLeg", "rightFoot"]].map(([u, l, f]) => ({ u: c.bone(u), l: c.bone(l), f: c.bone(f) }));
+  if (legs.some((x) => !x.u || !x.l || !x.f)) return;
+  const sy = root.getWorldScale(new THREE.Vector3()).y || 1, rest = c.ankleRest * sy;
+  const rp = wp(root);
+  const groundAt = (x, z) => g.y + g.gx * (x - rp.x) + g.gz * (z - rp.z);
+  const plan = legs.map((L) => {
+    const p = wp(L.f), h = p.y - rp.y - rest;
+    const lift = h <= 0 ? 0 : h * Math.min(1, h / 0.04);
+    return { L, p, delta: groundAt(p.x, p.z) + rest + lift - p.y, stance: 1 - Math.min(1, Math.max(0, h / 0.06)) };
+  });
+  const hh = c.height * sy;
+  const drop = Math.max(-0.4 * hh, Math.min(0.08 * hh, Math.min(plan[0].delta, plan[1].delta)));
+  if (Math.abs(drop) > 1e-5 && hips.parent) {
+    const hp = wp(hips); hp.y += drop;
+    hips.position.copy(hips.parent.worldToLocal(hp)); hips.updateMatrixWorld(true);
+  }
+  const knee = new THREE.Vector3(1, 0, 0).applyQuaternion(wq(root));
+  const tilt = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-g.gx, 1, -g.gz).normalize());
+  for (const x of plan) {
+    const qf = wq(x.L.f), t = x.p.clone();
+    t.y += x.delta;
+    twoBone(x.L.u, x.L.l, x.L.f, t, knee, 1);
+    setWorldQ(x.L.f, new THREE.Quaternion().slerp(tilt, x.stance).multiply(qf));
+  }
+}
+// Hand IK: touch / hold puts the palm on the target (stopping short by a hand's length, never past the arm's reach);
+// point straightens the arm along the line to it.
+function reachHand(n, h) {
+  const c = n.char, side = h.hand === "left" ? "left" : "right";
+  const U = c.bone(side + "UpperArm"), L = c.bone(side + "LowerArm"), H = c.bone(side + "Hand");
+  if (!U || !L || !H || !(h.weight > 0)) return;
+  n.node.updateMatrixWorld(true);
+  const a = wp(U), lA = wp(L).distanceTo(a), lB = wp(H).distanceTo(wp(L));
+  const t = new THREE.Vector3(h.target[0], h.target[1], h.target[2]), d = t.clone().sub(a), len = d.length();
+  if (len < 1e-4) return;
+  d.normalize();
+  const reach = (lA + lB) * 0.98, palm = (lA + lB) * 0.16;
+  const goal = a.clone().addScaledVector(d, h.mode === "point" ? reach : Math.min(reach, Math.max(0.05, len - palm)));
+  const elbow = new THREE.Vector3(-1, 0, 0).applyQuaternion(wq(n.node));
+  twoBone(U, L, H, goal, elbow, Math.min(1, h.weight));
+}
+// Eyes: aimed at the target relative to the head (yaw ±30°, pitch ±20°) by the weight, plus the small eye movements.
+// The mannequin's eyes slide on its face; VRM and mapped GLB eye bones turn.
+function aimEyes(n, e) {
+  const c = n.char, head = c.bone("head");
+  if (!head) return;
+  n.node.updateMatrixWorld(true);
+  let yaw = 0, pitch = 0;
+  if (e.target && e.weight > 0) {
+    const le = c.bone("leftEye"), re = c.bone("rightEye");
+    const centre = le && re ? wp(le).add(wp(re)).multiplyScalar(0.5) : wp(head).add(new THREE.Vector3(0, c.height * 0.06 * (n.node.scale.y || 1), 0));
+    const frame = c.kind === "glb" ? wq(n.node) : wq(head);
+    const dir = new THREE.Vector3(e.target[0], e.target[1], e.target[2]).sub(centre).applyQuaternion(frame.invert());
+    yaw = Math.atan2(dir.x, dir.z) / D * e.weight;
+    pitch = Math.atan2(dir.y, Math.hypot(dir.x, dir.z)) / D * e.weight;
+  }
+  yaw = Math.max(-30, Math.min(30, yaw + (e.offset ? e.offset[0] : 0)));
+  pitch = Math.max(-20, Math.min(20, pitch + (e.offset ? e.offset[1] : 0)));
+  if (c.kind === "mannequin") {
+    const f = c.face, s = c.height / 1.7;
+    for (const [i, m] of [...f.eyes, ...(f.arcs || [])].entries()) {
+      const r = f.eyeRest[i % 2];
+      m.position.set(r.x + Math.sin(yaw * D) * 0.016 * s, r.y + Math.sin(pitch * D) * 0.012 * s, r.z);
+    }
+    return;
+  }
+  const q = new THREE.Quaternion().setFromEuler(qE.set(-pitch * D, yaw * D, 0, "YXZ"));
+  for (const b of ["leftEye", "rightEye"]) {
+    const x = c.bone(b); if (!x) continue;
+    if (c.kind === "vrm") x.quaternion.copy(q);
+    else { const r = wq(n.node); setWorldQ(x, r.clone().multiply(q).multiply(r.invert()).multiply(wq(x))); }
+  }
 }
 // Held objects follow the hand bone: its world transform, a little out along the hand.
 function applyHolds(list) {
@@ -317,7 +458,7 @@ function setupModelRig(o, root, vrm) {
     const bone = (b) => vrm.humanoid.getNormalizedBoneNode(b);
     const hips = bone("hips");
     const hipsY = hips ? hips.getWorldPosition(new THREE.Vector3()).y - root.getWorldPosition(new THREE.Vector3()).y : 0.92;
-    return { kind: "vrm", vrm, bone, height, hipsRest: hips ? hips.position.clone() : new THREE.Vector3(), hipsScale: Math.max(1e-3, hipsY / Math.max(1e-3, root.getWorldScale(vTmp).y)) / 0.92 };
+    return { kind: "vrm", vrm, bone, height, hipsRest: hips ? hips.position.clone() : new THREE.Vector3(), hipsScale: Math.max(1e-3, hipsY / Math.max(1e-3, root.getWorldScale(vTmp).y)) / 0.92, ankleRest: ankleRestOf(root, bone("leftFoot")) };
   }
   const map = (CHAR.rigs || {})[o.id] || {};
   const rootInv = root.getWorldQuaternion(new THREE.Quaternion()).invert();
@@ -339,7 +480,15 @@ function setupModelRig(o, root, vrm) {
     }
     if (Object.keys(idx).length) { morphs.push(m); morphIndex.set(m, idx); }
   });
-  return { kind: "glb", root, bones, height, hipsScale: hipsY / 0.92, morphs, morphIndex, bone: (b) => (bones[b] ? bones[b].node : null) };
+  return { kind: "glb", root, bones, height, hipsScale: hipsY / 0.92, morphs, morphIndex, bone: (b) => (bones[b] ? bones[b].node : null), ankleRest: ankleRestOf(root, bones.leftFoot && bones.leftFoot.node) };
+}
+// Scene Phase 9: the ankle's height above the floor in the rest pose, in the character object's units (for foot IK).
+function ankleRestOf(root, foot) {
+  if (!foot) return 0;
+  const top = (root.parent && root.parent.parent) || root;
+  top.updateMatrixWorld(true);
+  const y = top.worldToLocal(foot.getWorldPosition(new THREE.Vector3())).y;
+  return y > 0 ? y : 0;
 }
 // The built-in mannequin: a stylized wooden-doll body of capsules on a normalized rig (T-pose, facing +z), with a face.
 function buildMannequin(o) {
@@ -382,13 +531,23 @@ function buildMannequin(o) {
   const brows = [-1, 1].map((sx) => { const b = new THREE.Mesh(new THREE.BoxGeometry(0.035 * s, 0.006 * s, 0.006 * s), dark); b.position.set(0.042 * sx * s, 0.145 * s, 0.1 * s); bones.head.add(b); return b; });
   const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.022 * s, 14, 10), dark); mouth.position.set(0, 0.058 * s, 0.104 * s); mouth.scale.z = 0.3; bones.head.add(mouth);
   const smile = new THREE.Mesh(new THREE.TorusGeometry(0.024 * s, 0.0045 * s, 6, 16, Math.PI), dark); smile.position.set(0, 0.066 * s, 0.106 * s); bones.head.add(smile);
+  // Scene Phase 9 (#364): the expressive face (acting): happy-eye arcs, blush, and the rest positions it moves from.
+  const act = o.character && o.character.acting;
+  const v2 = act === true || (!!act && typeof act === "object" && act.face !== false);
+  const extra = {};
+  if (v2) {
+    extra.arcs = [-1, 1].map((sx) => { const a = new THREE.Mesh(new THREE.TorusGeometry(0.017 * s, 0.0045 * s, 6, 14, Math.PI), dark); a.position.copy(eyes[sx < 0 ? 0 : 1].position); a.visible = false; bones.head.add(a); return a; });
+    extra.blush = [-1, 1].map((sx) => { const b = new THREE.Mesh(new THREE.CircleGeometry(0.02 * s, 16), new THREE.MeshBasicMaterial({ color: 0xff6f7a, transparent: true, opacity: 0, depthWrite: false })); b.position.set(0.068 * sx * s, 0.082 * s, 0.098 * s); b.rotation.y = sx * 0.55; b.visible = false; bones.head.add(b); return b; });
+    extra.eyeRest = eyes.map((e) => e.position.clone()); extra.browRest = brows.map((b) => b.position.clone()); extra.mouthRest = mouth.position.clone();
+    extra.v2 = true;
+  } else extra.eyeRest = eyes.map((e) => e.position.clone());
   for (const b of Object.values(bones)) b.userData.bone = true;
   const mats = [];
   const spec = matSpec(o);
   styleTree(root, spec, null);
   root.traverse((m) => { if (m.isMesh) for (const x of Array.isArray(m.material) ? m.material : [m.material]) mats.push({ m: x, opacity: x.opacity, transparent: x.transparent }); });
   if (shadows) root.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
-  const char = { kind: "mannequin", height: h, bone: (b) => bones[b] || null, hipsRest: bones.hips.position.clone(), hipsScale: s, face: { eyes, brows, mouth, smile } };
+  const char = { kind: "mannequin", height: h, bone: (b) => bones[b] || null, hipsRest: bones.hips.position.clone(), hipsScale: s, face: { eyes, brows, mouth, smile, ...extra }, ankleRest: 0.07 * s };
   return { node: root, tint: false, mats, char };
 }
 `;

@@ -408,7 +408,7 @@ function addCharacter(d: SceneDoc, c: TemplateCharacter & { at: Vec3; turn?: num
   }
   const want = c.asset ?? "mannequin";
   if (want === "mannequin") {
-    const o: SceneObject = { id, ...(c.name ? { name: c.name } : {}), position: c.at, ...rot, character: { body: { height: num(c.height) ? c.height : 1.7, ...(isObj(c.body) ? c.body : {}) } }, material };
+    const o: SceneObject = { id, ...(c.name ? { name: c.name } : {}), position: c.at, ...rot, character: { body: { height: num(c.height) ? c.height : 1.7, ...(isObj(c.body) ? c.body : {}) }, acting: true }, material };
     return { doc: { ...d, objects: [...objectsOf(d), o] }, id, label: "mannequin" };
   }
   const info = findSceneAsset(want, lib);
@@ -418,7 +418,8 @@ function addCharacter(d: SceneDoc, c: TemplateCharacter & { at: Vec3; turn?: num
   if ("error" in r) return r;
   let doc = r.doc;
   // Built-in rigged characters idle and walk with the Universal Animation Library clips.
-  const character: Record<string, unknown> = {};
+  // Scene Phase 9 (#364): template characters act (feet planted on the terrain, eyes leading the head, the face).
+  const character: Record<string, unknown> = { acting: true };
   if (info.origin === "builtin") {
     for (const clip of ["anim-idle", "anim-walk"]) { const a = findSceneAsset(clip, lib); if (a) { const p = placeSceneAsset(doc, a); if (!("error" in p)) doc = p.doc; } }
     character.idle = "anim-idle"; character.walk = "anim-walk";

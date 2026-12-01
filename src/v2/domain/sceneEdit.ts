@@ -14,6 +14,7 @@ import {
 } from "./scene";
 import { getLookProp, SCENE_LOOK_CALLS, SCENE_LOOK_IDS, type SceneLookCall } from "./sceneLook";
 import { BUILTIN_CLIP_NAMES, SCENE_CHARACTER_CALLS, type SceneAnimationEntry } from "./sceneCharacter";
+import { SCENE_MOODS, SIT_POSES } from "./sceneActing";
 import { SCENE_CAMERA_RIGS, SHOT_ANGLES, SHOT_HEIGHTS, SHOT_SIZES, type SceneCameraDef, type SceneShot } from "./sceneCamera";
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -54,7 +55,8 @@ export function addSceneCharacter(doc: SceneDoc, body: { height?: number; cloth?
   let id = "character";
   for (let k = 2; taken.has(id); k++) id = `character-${k}`;
   const n = objects.filter((o) => isObj(o) && isObj(o.character)).length;
-  const obj: SceneObject = { id, position: [[0, -1.2, 1.2, -2.4, 2.4][n % 5], 0, 0.5], character: { body: { height: body.height ?? 1.7, cloth: body.cloth ?? PALETTE[n % PALETTE.length] } } };
+  // Scene Phase 9 (#364): new characters act (feet planted, eyes leading the head, the expressive face).
+  const obj: SceneObject = { id, position: [[0, -1.2, 1.2, -2.4, 2.4][n % 5], 0, 0.5], character: { body: { height: body.height ?? 1.7, cloth: body.cloth ?? PALETTE[n % PALETTE.length] }, acting: true } };
   return { doc: { ...doc, objects: [...objects, obj] }, id };
 }
 
@@ -363,10 +365,10 @@ export const sceneClipNames = (doc: SceneDoc): string[] => [...BUILTIN_CLIP_NAME
 function characterCallArgs(doc: SceneDoc, call: string): SceneArgField[] | undefined {
   const clips = sceneClipNames(doc);
   switch (call) {
-    case "walkTo": case "runTo": return [{ name: "path", kind: "points", label: "Path (points)" }, { name: "speed", kind: "number", label: "Speed (m/s)", min: 0.1, max: 12, step: 0.1, optional: true }];
+    case "walkTo": case "runTo": return [{ name: "path", kind: "points", label: "Path (points)" }, { name: "speed", kind: "number", label: "Speed (m/s)", min: 0.1, max: 12, step: 0.1, optional: true }, { name: "mood", kind: "select", label: "Mood", options: [...SCENE_MOODS], optional: true }];
     case "turnTo": return [{ name: "target", kind: "target", label: "Turn to", angle: true }];
     case "lookAt": return [{ name: "target", kind: "target", label: "Look at", camera: true }, { name: "weight", kind: "number", label: "Weight", min: 0, max: 1, step: 0.05, optional: true }];
-    case "sit": return [{ name: "seat", kind: "target", label: "Seat", optional: true }, { name: "facing", kind: "number", label: "Facing (°)", min: -360, max: 360, step: 5, optional: true }];
+    case "sit": return [{ name: "seat", kind: "target", label: "Seat", optional: true }, { name: "facing", kind: "number", label: "Facing (°)", min: -360, max: 360, step: 5, optional: true }, { name: "pose", kind: "select", label: "Pose", options: Object.keys(SIT_POSES), optional: true }];
     case "stand": return [];
     case "gesture": return [{ name: "clip", kind: "select", label: "Clip", options: clips }, { name: "fade", kind: "number", label: "Fade (s)", min: 0, step: 0.05, optional: true }];
     case "expression": return [{ name: "value", kind: "expressions", label: "Expressions" }];
@@ -381,6 +383,18 @@ function characterCallArgs(doc: SceneDoc, call: string): SceneArgField[] | undef
       { name: "fade", kind: "number", label: "Fade (s)", min: 0, step: 0.1, optional: true },
     ];
     case "stop": return [{ name: "fade", kind: "number", label: "Fade (s)", min: 0, step: 0.1, optional: true }];
+    // Scene Phase 9 (#364): mood, reach and give.
+    case "mood": return [{ name: "value", kind: "select", label: "Mood", options: [...SCENE_MOODS] }];
+    case "reach": return [
+      { name: "target", kind: "target", label: "Reach to" },
+      { name: "mode", kind: "select", label: "Mode", options: ["touch", "point", "hold"], optional: true },
+      { name: "hand", kind: "select", label: "Hand", options: ["right", "left"], optional: true },
+      { name: "weight", kind: "number", label: "Weight", min: 0, max: 1, step: 0.05, optional: true },
+    ];
+    case "give": return [
+      { name: "object", kind: "select", label: "Object", options: objectsOf(doc).filter((x) => isObj(x) && !isObj(x.character)).map((x) => x.id) },
+      { name: "to", kind: "select", label: "To", options: objectsOf(doc).filter((x) => isObj(x) && isObj(x.character)).map((x) => x.id) },
+    ];
   }
   return undefined;
 }
@@ -400,6 +414,12 @@ function characterDefaultArgs(doc: SceneDoc, src: SceneObject, o: { position: Ve
     case "pickUp": case "drop": { const x = objectsOf(doc).find((y) => isObj(y) && y.id !== src.id && !isObj(y.character)); return x ? { object: x.id } : {}; }
     case "play": return { clip: "talk" };
     case "stop": return {};
+    case "mood": return { value: "happy" };
+    case "reach": { const x = objectsOf(doc).find((y) => isObj(y) && y.id !== src.id); return { target: x ? x.id : vecR([o.position[0] + Math.sin(yaw) * 0.5, o.position[1] + 1, o.position[2] + Math.cos(yaw) * 0.5]) }; }
+    case "give": {
+      const x = objectsOf(doc).find((y) => isObj(y) && y.id !== src.id && !isObj(y.character)), to = objectsOf(doc).find((y) => isObj(y) && y.id !== src.id && isObj(y.character));
+      return { ...(x ? { object: x.id } : {}), ...(to ? { to: to.id } : {}) };
+    }
   }
   return undefined;
 }

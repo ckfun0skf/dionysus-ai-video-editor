@@ -39,7 +39,12 @@ import {
   visemeKeysProblem, visemesAt, visemesFromText, walkProfile,
   type SceneAnimationEntry, type SceneCharacter, type SceneExpression, type SceneViseme, type SceneVisemeKey,
 } from "./sceneCharacter";
-import { validateLibrary, validateWind, validateWorldObject, windOf, type SceneLibraryEntry, type SceneParticles, type SceneScatter, type SceneTerrain, type SceneWater, type SceneWind, type SceneWindState } from "./sceneWorld";
+import {
+  actingOf, actingProblem, eyeDartAt, faceChannels, gazeBlink, isMood, mixExpressions, MOOD_SPECS, SCENE_MOODS, SIT_POSES, visemesBlendAt, visemesFromSpeech, walkSpeedOf,
+  type FaceChannels, type SceneMood,
+} from "./sceneActing";
+import type { HumanBone } from "./sceneCharacter";
+import { terrainAt, validateLibrary, validateWind, validateWorldObject, windOf, type SceneLibraryEntry, type SceneParticles, type SceneScatter, type SceneTerrain, type SceneWater, type SceneWind, type SceneWindState } from "./sceneWorld";
 import { focalToFov, framePose, fStopToAperture, SCENE_CAMERA_RIGS, shake, SHOT_ANGLES, SHOT_HEIGHTS, SHOT_SIZES, splineAt, type SceneCameraDef, type SceneLens, type SceneShot, type SceneShotAngle, type SceneShotHeight, type SceneShotSize } from "./sceneCamera";
 
 export const SCENE_FORMAT = "dionysus.scene/1" as const;
@@ -526,8 +531,8 @@ function validateEvent(e: unknown, p: string, objects: Map<string, Record<string
 /** Scene Phase 2 (#351): an object's `character`. */
 function validateCharacter(doc: SceneDoc, o: Record<string, unknown>, p: string, err: (path: string, m: string) => void, warn: (path: string, m: string) => void) {
   const c = o.character, cp = `${p}.character`;
-  if (!isObj(c)) { err(cp, "must be { rig?, body?, idle?, walk?, run?, blink?, expressions? }."); return; }
-  const known = ["rig", "body", "idle", "walk", "run", "blink", "expressions"];
+  if (!isObj(c)) { err(cp, "must be { rig?, body?, idle?, walk?, run?, blink?, expressions?, acting?, mood? }."); return; }
+  const known = ["rig", "body", "idle", "walk", "run", "blink", "expressions", "acting", "mood"];
   for (const k of Object.keys(c)) if (!known.includes(k)) err(`${cp}.${k}`, `is not a character field (${known.join(", ")}).`);
   if (o.script !== undefined) err(cp, "A Script object can't be a character (use the mannequin, a .vrm or a humanoid .glb).");
   if (c.rig !== undefined && c.rig !== "auto") {
@@ -553,6 +558,9 @@ function validateCharacter(doc: SceneDoc, o: Record<string, unknown>, p: string,
   }
   if (c.blink !== undefined && typeof c.blink !== "boolean") err(`${cp}.blink`, "must be true or false.");
   if (c.expressions !== undefined) { const why = expressionsProblem(c.expressions); if (why) err(`${cp}.expressions`, `${why}.`); }
+  // Scene Phase 9 (#364): acting and the starting mood.
+  if (c.acting !== undefined) { const why = actingProblem(c.acting); if (why) err(`${cp}.acting`, `${why}.`); }
+  if (c.mood !== undefined && !isMood(c.mood)) err(`${cp}.mood`, `must be one of ${SCENE_MOODS.join(", ")}.`);
   // A humanoid GLB needs the required bones (VRM models carry their own humanoid).
   const files = isObj(doc.files) ? doc.files : {};
   if (typeof o.model === "string" && /\.glb$/i.test(o.model) && typeof files[o.model] === "string") {
@@ -597,9 +605,10 @@ function validateAnimations(doc: SceneDoc, files: Record<string, unknown>, err: 
 /** Scene Phase 2: an event of a character call. */
 function validateCharacterEvent(doc: SceneDoc, e: SceneEvent, args: Record<string, unknown>, p: string, objects: Map<string, Record<string, unknown>>, err: (path: string, m: string) => void) {
   const ARGS: Record<string, string[]> = {
-    walkTo: ["path", "speed"], runTo: ["path", "speed"], turnTo: ["target"], lookAt: ["target", "weight"], sit: ["seat", "facing"], stand: [],
+    walkTo: ["path", "speed", "mood"], runTo: ["path", "speed", "mood"], turnTo: ["target"], lookAt: ["target", "weight"], sit: ["seat", "facing", "pose"], stand: [],
     gesture: ["clip", "fade"], expression: ["value"], speak: ["text", "visemes"], pickUp: ["object", "hand"], drop: ["object", "position"],
     play: ["clip", "speed", "loop", "from", "fade"], stop: ["fade"],
+    mood: ["value"], reach: ["target", "hand", "mode", "weight"], give: ["object", "to"],
   };
   for (const k of Object.keys(args)) if (!ARGS[e.call].includes(k)) err(`${p}.args.${k}`, `${e.call} takes ${ARGS[e.call].join(", ") || "no arguments"}.`);
   const other = (v: unknown) => typeof v === "string" && v !== e.obj && objects.has(v);
@@ -611,6 +620,7 @@ function validateCharacterEvent(doc: SceneDoc, e: SceneEvent, args: Record<strin
     case "walkTo": case "runTo":
       if (!pathPoints(args.path)) err(`${p}.args.path`, "must be a point [x, y, z] or a list of points (at most 256).");
       if (args.speed !== undefined && !(num(args.speed) && args.speed > 0 && args.speed <= 12)) err(`${p}.args.speed`, "must be metres per second above 0, at most 12.");
+      if (args.mood !== undefined && !isMood(args.mood)) err(`${p}.args.mood`, `must be one of ${SCENE_MOODS.join(", ")}.`);
       break;
     case "turnTo": if (!num(args.target) && !isVec3(args.target) && !other(args.target)) err(`${p}.args.target`, "must be another object id, [x, y, z] or an angle in degrees."); break;
     case "lookAt":
@@ -620,6 +630,19 @@ function validateCharacterEvent(doc: SceneDoc, e: SceneEvent, args: Record<strin
     case "sit":
       if (args.seat !== undefined && !isVec3(args.seat) && !other(args.seat)) err(`${p}.args.seat`, "must be another object id or [x, y, z].");
       if (args.facing !== undefined && !num(args.facing) && !other(args.facing)) err(`${p}.args.facing`, "must be an angle in degrees or an object id.");
+      if (args.pose !== undefined && !SIT_POSES[String(args.pose)]) err(`${p}.args.pose`, `must be one of ${Object.keys(SIT_POSES).join(", ")}.`);
+      break;
+    case "mood": if (!isMood(args.value)) err(`${p}.args.value`, `must be one of ${SCENE_MOODS.join(", ")}.`); break;
+    case "reach":
+      if (!isVec3(args.target) && !other(args.target)) err(`${p}.args.target`, "must be another object id or [x, y, z].");
+      if (args.hand !== undefined && args.hand !== "left" && args.hand !== "right") err(`${p}.args.hand`, "must be \"left\" or \"right\".");
+      if (args.mode !== undefined && !(SCENE_REACH_MODES as readonly string[]).includes(String(args.mode))) err(`${p}.args.mode`, `must be one of ${SCENE_REACH_MODES.join(", ")}.`);
+      if (args.weight !== undefined && !(num(args.weight) && args.weight >= 0 && args.weight <= 1)) err(`${p}.args.weight`, "must be a number from 0 to 1.");
+      break;
+    case "give":
+      if (!other(args.object)) err(`${p}.args.object`, "must be another object's id (one the character holds).");
+      else if (isObj(objects.get(args.object as string)?.character)) err(`${p}.args.object`, "A character can't be handed over.");
+      if (!other(args.to) || !isObj(objects.get(args.to as string)?.character)) err(`${p}.args.to`, "must be another character's id.");
       break;
     case "gesture":
       clipKnown(args.clip, `${p}.args.clip`);
@@ -726,8 +749,23 @@ export interface SceneCharacterState {
   height: number;
   layers: SceneCharacterLayer[];
   look?: { target: Vec3; weight: number };
+  /** The VRM presets and visemes in force (blended expressions already mixed in). */
   expressions: Partial<Record<SceneExpression, number>>;
+  /** Scene Phase 9 (#364): the mood in force (when not neutral). */
+  mood?: SceneMood;
+  /** Scene Phase 9: degrees added to bones over every clip (the mood's posture). */
+  posture?: Partial<Record<HumanBone, Vec3>>;
+  /** Scene Phase 9 (acting.feet): the ground under the character — height and slope (dy/dx, dy/dz) — for foot IK. */
+  ground?: { y: number; gx: number; gz: number };
+  /** Scene Phase 9 (acting.eyes): where the eyes look (they lead the head), with small seeded movements [yaw, pitch]°. */
+  eyes?: { target?: Vec3; weight: number; offset: [number, number] };
+  /** Scene Phase 9: hands reaching for targets (arm IK). */
+  hands?: { hand: "left" | "right"; target: Vec3; weight: number; mode: SceneReachMode }[];
+  /** Scene Phase 9 (acting.face): the expressive face's channels (the mannequin). */
+  face?: FaceChannels;
 }
+export type SceneReachMode = "touch" | "point" | "hold";
+export const SCENE_REACH_MODES: readonly SceneReachMode[] = ["touch", "point", "hold"];
 export interface SceneState {
   t: number;
   background: string;
@@ -901,9 +939,19 @@ const objBase = (o: SceneObject): SceneProps => ({
 /** Per object and property, its segments (and the camera's), built once per document. */
 interface AnimSeg { at: number; fade: number; ease: (x: number) => number; anim: Required<SceneAnimation> | null }
 /** Scene Phase 2: per character, its walks, looks, gestures and speech; per held object, its pick-ups and drops. */
-interface WalkSeg { at: number; total: number; prof: ReturnType<typeof walkProfile>; run: boolean; speed: number }
+interface WalkSeg { at: number; total: number; prof: ReturnType<typeof walkProfile>; run: boolean; speed: number; /** Phase 9: the walk's own mood. */ mood?: SceneMood }
 interface LookSeg { at: number; dur: number; ease: (x: number) => number; target: Vec3 | string; weight: number }
-interface CharPlan { walks: WalkSeg[]; looks: LookSeg[]; gestures: { at: number; clip: string; dur: number; fade: number }[]; speech: { at: number; dur: number; keys: SceneVisemeKey[] }[] }
+/** Scene Phase 9 (#364): a reach target: a point, an object (followed live) or the middle between two characters (give). */
+type ReachTarget = Vec3 | string | { between: [string, string] };
+interface CharPlan {
+  walks: WalkSeg[]; looks: LookSeg[]; gestures: { at: number; clip: string; dur: number; fade: number }[]; speech: { at: number; dur: number; keys: SceneVisemeKey[]; blend?: boolean }[];
+  /** Phase 9: mood changes, turns in place, full-body one-shots (pickUp), sit poses and hand reaches. */
+  moods: { at: number; dur: number; mood: SceneMood }[];
+  turns: { at: number; dur: number; deg: number }[];
+  actions: { at: number; clip: string; dur: number; fade: number }[];
+  sits: { at: number; clip: string }[];
+  reaches: { at: number; dur: number; hand: "left" | "right"; target: ReachTarget; mode: SceneReachMode; weight: number }[];
+}
 interface HoldSeg { at: number; by?: string; hand?: "left" | "right"; drop?: boolean }
 interface Plan {
   props: Map<string, Map<string, Seg[]>>; anims: Map<string, AnimSeg[]>; nodes: Map<string, { at: number; nodes: Record<string, boolean> }[]>;
@@ -946,7 +994,7 @@ function planOf(doc: SceneDoc): Plan {
   const nodes = new Map<string, { at: number; nodes: Record<string, boolean> }[]>();
   const chars = new Map<string, CharPlan>(), holds = new Map<string, HoldSeg[]>();
   const shakes = new Map<string, ShakeSeg[]>();
-  const charOf = (id: string) => { let c = chars.get(id); if (!c) chars.set(id, (c = { walks: [], looks: [], gestures: [], speech: [] })); return c; };
+  const charOf = (id: string) => { let c = chars.get(id); if (!c) chars.set(id, (c = { walks: [], looks: [], gestures: [], speech: [], moods: [], turns: [], actions: [], sits: [], reaches: [] })); return c; };
   const holdsOf = (id: string) => { let h = holds.get(id); if (!h) holds.set(id, (h = [])); return h; };
   // A property's value at `at` from the segments planned so far (late targets taken roughly: seats at their start).
   const chainAt = (o: SceneObject, prop: "position" | "rotation", at: number): Vec3 => evalChain(objBase(o)[prop], props.get(o.id)?.get(prop) ?? [], at, (s) => {
@@ -962,12 +1010,13 @@ function planOf(doc: SceneDoc): Plan {
   const planCharacter = (o: SceneObject, e: SceneEvent, dur: number, ease: (x: number) => number) => {
     const args = isObj(e.args) ? e.args : {};
     const smooth = e.ease ? ease : SCENE_EASE.inOutSine;
+    const ac = actingOf(isObj(o.character) ? o.character : undefined);
     switch (e.call) {
       case "walkTo": case "runTo": {
         const pts = pathPoints(args.path ?? args.position ?? args.value);
         if (!pts) return;
         const run = e.call === "runTo";
-        const speed = num(args.speed) && args.speed > 0 ? Math.min(12, args.speed) : run ? 3.6 : 1.3;
+        const speed = walkSpeedOf(args, run);
         const from = chainAt(o, "position", e.at);
         const path = floorPath(from, pts);
         if (path.len < 1e-6) return;
@@ -981,14 +1030,21 @@ function planOf(doc: SceneDoc): Plan {
             return [0, blendYaw(fy, Number.isFinite(p.yaw) ? p.yaw : fy, kk * kk * (3 - 2 * kk)), 0];
           },
         });
-        charOf(o.id).walks.push({ at: e.at, total, prof, run, speed });
+        charOf(o.id).walks.push({ at: e.at, total, prof, run, speed, ...(isMood(args.mood) ? { mood: args.mood } : {}) });
         return;
       }
       case "turnTo": {
         const tg = args.target ?? args.value, d = dur || 0.6;
-        if (num(tg)) push(o.id, "rotation", { at: e.at, dur: d, ease: smooth, to: [0, tg, 0], curve: yawCurve });
-        else if (isVec3(tg) || (typeof tg === "string" && tg !== o.id && objOf(doc, tg)))
+        const from = chainAt(o, "rotation", e.at)[1];
+        let to: number | undefined;
+        if (num(tg)) { push(o.id, "rotation", { at: e.at, dur: d, ease: smooth, to: [0, tg, 0], curve: yawCurve }); to = tg; }
+        else if (isVec3(tg) || (typeof tg === "string" && tg !== o.id && objOf(doc, tg))) {
           push(o.id, "rotation", { at: e.at, dur: d, ease: smooth, to: { lookAt: tg as Vec3 | string, obj: o.id, yawOnly: true }, curve: yawCurve });
+          // Phase 9: the turn's size, roughly (where the target is when the turn starts), for the turn steps.
+          const me = chainAt(o, "position", e.at), there = isVec3(tg) ? tg : (() => { const so = objOf(doc, tg as string)!; return chainAt(so, "position", e.at); })();
+          to = (Math.atan2(there[0] - me[0], there[2] - me[2]) * 180) / Math.PI;
+        }
+        if (ac.turn && to !== undefined) { const deg = blendYaw(from, to, 1) - from; if (Math.abs(deg) >= 20) charOf(o.id).turns.push({ at: e.at, dur: d, deg }); }
         return;
       }
       case "lookAt": {
@@ -1007,6 +1063,39 @@ function planOf(doc: SceneDoc): Plan {
         } else if (isVec3(seat)) push(o.id, "position", { at: e.at, dur: d, ease: smooth, to: [seat[0], y, seat[2]] });
         if (yaw !== undefined) push(o.id, "rotation", { at: e.at, dur: d, ease: smooth, to: [0, yaw, 0], curve: yawCurve });
         push(o.id, "sit", { at: e.at, dur: d, ease: smooth, to: 1 });
+        // Phase 9: the sit pose (upright, relaxed, forward); without one, the mood's (tired: relaxed, sad: forward).
+        const pose = typeof args.pose === "string" ? SIT_POSES[args.pose] : undefined;
+        const cp = charOf(o.id);
+        const moodSit = (() => { const m = [...cp.moods].reverse().find((x) => x.at <= e.at)?.mood ?? (isObj(o.character) && isMood(o.character.mood) ? o.character.mood : undefined); return m ? MOOD_SPECS[m].sit : undefined; })();
+        if (pose || (moodSit && moodSit !== "sit")) cp.sits.push({ at: e.at, clip: pose ?? moodSit! });
+        else if (cp.sits.length) cp.sits.push({ at: e.at, clip: "sit" });
+        return;
+      }
+      case "mood": {
+        const m = args.value ?? args.mood;
+        if (!isMood(m)) return;
+        const d = dur || 0.5;
+        charOf(o.id).moods.push({ at: e.at, dur: d, mood: m });
+        // The face changes with it: every expression a mood sets, to this mood's value (0 when it sets none).
+        const names = new Set(SCENE_MOODS.flatMap((x) => Object.keys(MOOD_SPECS[x].face)));
+        for (const name of names) push(o.id, `expr:${name}`, { at: e.at, dur: d, ease: smooth, to: MOOD_SPECS[m].face[name as SceneExpression] ?? 0 });
+        return;
+      }
+      case "reach": {
+        const tg = args.target ?? args.value;
+        if (!(isVec3(tg) || (typeof tg === "string" && tg !== o.id && objOf(doc, tg)))) return;
+        const mode = (SCENE_REACH_MODES as readonly string[]).includes(String(args.mode)) ? args.mode as SceneReachMode : "touch";
+        charOf(o.id).reaches.push({ at: e.at, dur: dur || 0.4, hand: args.hand === "left" ? "left" : "right", target: tg as Vec3 | string, mode, weight: num(args.weight) ? Math.min(1, Math.max(0, args.weight)) : 1 });
+        return;
+      }
+      case "give": {
+        const held = typeof args.object === "string" ? objOf(doc, args.object) : undefined;
+        const to = typeof args.to === "string" ? objOf(doc, args.to) : undefined;
+        if (!held || isCharacter(held) || !to || to.id === o.id || !isCharacter(to)) return;
+        const mid: ReachTarget = { between: [o.id, to.id] };
+        charOf(o.id).reaches.push({ at: e.at, dur: 0.6, hand: "right", target: mid, mode: "hold", weight: 1 }, { at: e.at + 0.6, dur: 0.5, hand: "right", target: mid, mode: "hold", weight: 0 });
+        charOf(to.id).reaches.push({ at: e.at + 0.15, dur: 0.45, hand: "right", target: mid, mode: "hold", weight: 1 }, { at: e.at + 0.7, dur: 0.5, hand: "right", target: mid, mode: "hold", weight: 0 });
+        holdsOf(held.id).push({ at: e.at + 0.6, by: to.id, hand: "right" });
         return;
       }
       case "stand": push(o.id, "sit", { at: e.at, dur: dur || 0.8, ease: smooth, to: 0 }); return;
@@ -1025,12 +1114,23 @@ function planOf(doc: SceneDoc): Plan {
         const keys = Array.isArray(args.visemes) && !visemeKeysProblem(args.visemes) ? (args.visemes as SceneVisemeKey[]) : undefined;
         const text = typeof args.text === "string" ? args.text : "";
         const d = dur || (keys ? Math.max(0, ...keys.map((x) => x[0])) + 0.3 : Math.max(0.4, visemesFromText(text, 1).length * 0.2));
+        // Phase 9 (acting.face): coarticulated visemes from the text, crossfading key to key (audio keys too).
+        if (ac.face) { charOf(o.id).speech.push({ at: e.at, dur: d, keys: keys ?? visemesFromSpeech(text, d), blend: true }); return; }
         charOf(o.id).speech.push({ at: e.at, dur: d, keys: keys ?? visemesFromText(text, d) });
         return;
       }
       case "pickUp": {
         const held = typeof args.object === "string" ? objOf(doc, args.object) : undefined;
-        if (held && held.id !== o.id && !isCharacter(held)) holdsOf(held.id).push({ at: e.at, by: o.id, hand: args.hand === "left" ? "left" : "right" });
+        if (!held || held.id === o.id || isCharacter(held)) return;
+        const hand = args.hand === "left" ? "left" : "right";
+        if (!Object.values(ac).some(Boolean)) { holdsOf(held.id).push({ at: e.at, by: o.id, hand }); return; }
+        // Phase 9 (acting): the hand reaches for it first (bending down for something low), then takes it.
+        const p = chainAt(held, "position", e.at), base = chainAt(o, "position", e.at)[1];
+        const low = p[1] - base < characterHeight(o) * 0.45;
+        const grab = low ? 0.8 : 0.45;
+        if (low) charOf(o.id).actions.push({ at: e.at, clip: "pickUp", dur: 1.8, fade: 0.2 });
+        charOf(o.id).reaches.push({ at: e.at + (low ? 0.3 : 0), dur: low ? 0.5 : 0.45, hand, target: held.id, mode: "hold", weight: 1 }, { at: e.at + grab, dur: 0.45, hand, target: held.id, mode: "hold", weight: 0 });
+        holdsOf(held.id).push({ at: e.at + grab, by: o.id, hand });
         return;
       }
       case "drop": {
@@ -1382,40 +1482,91 @@ const isCharacterCall = (call: string) => !!SCENE_CHARACTER_CALLS[call] || call 
  * then the sit pose by its weight, then gestures on the upper body. Look: the latest lookAt event's target (an
  * object, a point or the camera, followed live), blending from the previous one over the event's dur. Expressions:
  * the object's own, their events, automatic blinks and the visemes of a running speak event.
+ *
+ * Scene Phase 9 (#364): the mood in force picks the idle, walk, talk and sit variants (crossfading over the mood
+ * event's dur) and adds its posture; with `acting`, turns in place add steps, pickUp bends down for low objects, the
+ * eyes lead the head on lookAt (with small seeded movements and a blink on big gaze shifts), hands reach for their
+ * targets, the ground under the feet goes to the page's foot IK and the expressive face gets its channels.
  */
-function characterStateAt(doc: SceneDoc, o: SceneObject & { character: SceneCharacter }, plan: Plan, t: number, positionAt: (id: string, at: number) => Vec3, cameraPos: Vec3): SceneCharacterState {
-  const ch = o.character, cp = plan.chars.get(o.id), scale = characterHeight(o) / 1.7;
+function characterStateAt(doc: SceneDoc, o: SceneObject & { character: SceneCharacter }, plan: Plan, t: number, positionAt: (id: string, at: number) => Vec3, cameraPos: Vec3, pos: Vec3, yaw: number): SceneCharacterState {
+  const ch = o.character, cp = plan.chars.get(o.id), scale = characterHeight(o) / 1.7, h = characterHeight(o);
+  const ac = actingOf(ch);
   const layers: SceneCharacterLayer[] = [];
   const layer = (clip: string, time: number, weight: number, loop?: SceneLoop, mask?: "full" | "upper") => {
     const info = sceneClipInfo(doc, clip);
     if (weight > 1e-4) layers.push({ clip, time: Math.max(0, time), weight: Math.min(1, weight), loop: loop ?? info.loop, mask: mask ?? info.mask });
   };
+  // Phase 9: the mood at a time — the latest mood event (crossfading from the one before over its dur), else character.mood.
+  const mood0: SceneMood = isMood(ch.mood) ? ch.mood : "neutral";
+  const moods = cp?.moods ?? [];
+  const moodAt = (at: number): { cur: SceneMood; prev: SceneMood; k: number } => {
+    let i = -1;
+    for (let j = 0; j < moods.length; j++) if (moods[j].at <= at) i = j;
+    if (i < 0) return { cur: mood0, prev: mood0, k: 1 };
+    const m = moods[i], x = Math.min(1, Math.max(0, (at - m.at) / m.dur));
+    return { cur: m.mood, prev: i > 0 ? moods[i - 1].mood : mood0, k: x * x * (3 - 2 * x) };
+  };
+  const md = moodAt(t);
+  // A library clip the character names keeps playing (moods then change only its posture and face).
+  const lib = (v: unknown) => (typeof v === "string" && v && !BUILTIN_CLIPS[v] ? v : undefined);
+  const own = (v: unknown, d: string) => (typeof v === "string" && v ? v : d);
+  const idleOf = (m: SceneMood) => lib(ch.idle) ?? (m !== "neutral" ? MOOD_SPECS[m].idle : own(ch.idle, "idle"));
   // Base: play / stop clips (with their fades), filled up with idling.
   for (const a of animationAt(o, plan.anims.get(o.id) ?? [], t)) layer(a.clip, a.time, a.weight, a.loop, "full");
   const used = layers.reduce((s, l) => s + l.weight, 0);
-  if (used < 1) layer(typeof ch.idle === "string" && ch.idle ? ch.idle : "idle", t, 1 - used, "repeat", "full");
+  if (used < 1) {
+    const rest = 1 - used, a = idleOf(md.prev), b = idleOf(md.cur);
+    if (a === b || md.k >= 1) layer(b, t, rest, "repeat", "full");
+    else { layer(a, t, rest * (1 - md.k), "repeat", "full"); layer(b, t, rest * md.k, "repeat", "full"); }
+  }
   const scaleAll = (k: number) => { for (const l of layers) l.weight *= k; };
   // Walking / running: the latest walk that has started, until it ends or a later move of the position cuts it.
   const walk = cp?.walks.filter((x) => x.at <= t).pop();
+  let walking = false;
   if (walk) {
     const later = (plan.props.get(o.id)?.get("position") ?? []).find((s) => s.at > walk.at);
     const end = Math.min(walk.at + walk.total, later ? later.at : Infinity);
     if (t < end) {
+      walking = true;
       const { d, speed } = walk.prof.at(t - walk.at);
-      const clip = walk.run ? (typeof ch.run === "string" && ch.run ? ch.run : "run") : typeof ch.walk === "string" && ch.walk ? ch.walk : "walk";
+      const wm = walk.mood ?? moodAt(walk.at).cur;
+      const clip = walk.run ? own(ch.run, "run") : lib(ch.walk) ?? (wm !== "neutral" ? MOOD_SPECS[wm].walk : own(ch.walk, "walk"));
       const info = sceneClipInfo(doc, clip);
       const x = Math.min(1, speed / (walk.speed * 0.35)), ww = x * x * (3 - 2 * x);
       scaleAll(1 - ww);
       layer(clip, (d / (info.stride * scale)) * info.length, ww, "repeat", "full");
     }
   }
+  // Phase 9: small steps while turning in place (not while walking).
+  if (!walking) for (const tr of cp?.turns ?? []) {
+    if (t < tr.at || t > tr.at + tr.dur) continue;
+    const w = Math.sin((Math.PI * (t - tr.at)) / tr.dur) * Math.min(1, Math.abs(tr.deg) / 40) * 0.85;
+    if (w > 1e-4) { scaleAll(1 - w); layer("turnStep", (t - tr.at) * Math.max(1, 0.8 / Math.max(0.3, tr.dur)), w, "repeat", "full"); }
+  }
+  // Phase 9: full-body one-shots (bending down to pick something up).
+  for (const a of cp?.actions ?? []) {
+    if (t < a.at || t >= a.at + a.dur) continue;
+    const f = a.fade > 0 ? Math.min(1, (t - a.at) / a.fade, (a.at + a.dur - t) / a.fade) : 1;
+    scaleAll(1 - f); layer(a.clip, t - a.at, f, "once", "full");
+  }
   const sitSegs = plan.props.get(o.id)?.get("sit");
   const sit = sitSegs ? (evalChain(0, sitSegs, t, (s) => s.to as Val) as number) : 0;
-  if (sit > 0) { scaleAll(1 - sit); layer("sit", 0, sit, "once", "full"); }
+  if (sit > 0) { scaleAll(1 - sit); layer((cp?.sits ?? []).filter((x) => x.at <= t).pop()?.clip ?? "sit", 0, sit, "once", "full"); }
   for (const g of cp?.gestures ?? []) {
     if (t < g.at || t >= g.at + g.dur) continue;
     const f = g.fade > 0 ? Math.min(1, (t - g.at) / g.fade, (g.at + g.dur - t) / g.fade) : 1;
-    layer(g.clip, t - g.at, f, undefined, "upper");
+    const gm = g.clip === "talk" ? moodAt(g.at).cur : "neutral";
+    layer(gm !== "neutral" ? MOOD_SPECS[gm].talk : g.clip, t - g.at, f, undefined, "upper");
+  }
+  // Phase 9: the mood's posture, crossfading with the mood.
+  let posture: SceneCharacterState["posture"];
+  {
+    const pa = MOOD_SPECS[md.prev].posture, pb = MOOD_SPECS[md.cur].posture;
+    for (const b of new Set([...Object.keys(pa), ...Object.keys(pb)]) as Set<HumanBone>) {
+      const va = pa[b] ?? [0, 0, 0], vb = pb[b] ?? [0, 0, 0];
+      const v = [0, 1, 2].map((i) => Math.round(lerp(va[i], vb[i], md.k) * 100) / 100) as Vec3;
+      if (v.some((x) => x !== 0)) (posture ??= {})[b] = v;
+    }
   }
   // Look: targets followed live; a character's head height for a character target.
   const resolve = (tg: Vec3 | string): Vec3 => {
@@ -1424,34 +1575,96 @@ function characterStateAt(doc: SceneDoc, o: SceneObject & { character: SceneChar
     const p = positionAt(tg, t), other = objOf(doc, tg);
     return isCharacter(other) ? [p[0], p[1] + characterHeight(other) * 0.92, p[2]] : p;
   };
+  const head: Vec3 = [pos[0], pos[1] + h * 0.92, pos[2]];
+  const ahead: Vec3 = [head[0] + Math.sin((yaw * Math.PI) / 180) * 3, head[1], head[2] + Math.cos((yaw * Math.PI) / 180) * 3];
   let look: SceneCharacterState["look"];
+  let eyes: SceneCharacterState["eyes"];
+  let gaze = 0;
   const looks = cp?.looks ?? [];
   let li = -1;
   for (let i = 0; i < looks.length; i++) if (looks[i].at <= t) li = i;
   if (li >= 0) {
     const cur = looks[li], prev = looks[li - 1];
-    const kk = cur.dur > 0 ? cur.ease(Math.min(1, Math.max(0, (t - cur.at) / cur.dur))) : 1;
+    const lin = cur.dur > 0 ? Math.min(1, Math.max(0, (t - cur.at) / cur.dur)) : 1;
+    // Phase 9 (acting.eyes): the eyes get there first (in about 0.15 s); the head starts a beat later and settles after.
+    const kk = cur.ease(ac.eyes ? Math.min(1, Math.max(0, (t - cur.at - 0.06) / (Math.max(cur.dur, 0.25) + 0.12))) : lin);
     const to = resolve(cur.target);
     const from = prev && prev.weight > 0 ? resolve(prev.target) : to;
-    const weight = lerp(prev ? prev.weight : 0, cur.weight, kk);
+    const w0 = prev ? prev.weight : 0;
+    const weight = lerp(w0, cur.weight, kk);
     if (weight > 1e-4) look = { target: [lerp(from[0], to[0], kk), lerp(from[1], to[1], kk), lerp(from[2], to[2], kk)], weight };
+    if (ac.eyes) {
+      const x = Math.min(1, Math.max(0, (t - cur.at) / Math.min(0.15, Math.max(0.05, cur.dur || 0.15)))), ke = x * x * (3 - 2 * x);
+      const ew = lerp(w0, cur.weight, ke);
+      eyes = { ...(ew > 1e-4 ? { target: [lerp(from[0], to[0], ke), lerp(from[1], to[1], ke), lerp(from[2], to[2], ke)] as Vec3 } : {}), weight: Math.round(ew * 1e4) / 1e4, offset: eyeDartAt(o.id, t) };
+      // A blink when the gaze swings far (more than 25°).
+      const dirOf = (p: Vec3, w: number): Vec3 => { const q = w > 0 ? p : ahead, d = [q[0] - head[0], q[1] - head[1], q[2] - head[2]], n = Math.hypot(d[0], d[1], d[2]) || 1; return [d[0] / n, d[1] / n, d[2] / n]; };
+      const a = dirOf(from, prev && prev.weight > 0 ? 1 : 0), b = dirOf(to, cur.weight);
+      if (Math.acos(Math.min(1, Math.max(-1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) > (25 * Math.PI) / 180) gaze = gazeBlink(t - cur.at - 0.02);
+    }
   }
-  // Expressions.
+  if (ac.eyes && !eyes) eyes = { weight: 0, offset: eyeDartAt(o.id, t) };
+  // Expressions: the object's own (or its starting mood's), their events, blinks and visemes; blended ones mixed in.
   const ex: Partial<Record<SceneExpression, number>> = {};
-  const own = isObj(ch.expressions) ? ch.expressions : {};
+  const ownEx = isObj(ch.expressions) ? ch.expressions : {};
+  const moodFace = MOOD_SPECS[mood0].face;
   for (const name of SCENE_EXPRESSIONS) {
-    const b0 = num(own[name]) ? Math.min(1, Math.max(0, own[name] as number)) : 0;
+    const b0 = num(ownEx[name]) ? Math.min(1, Math.max(0, ownEx[name] as number)) : moodFace[name] ?? 0;
     const segs = plan.props.get(o.id)?.get(`expr:${name}`);
     const v = segs ? (evalChain(b0, segs, t, (s) => s.to as Val) as number) : b0;
     if (v > 1e-4) ex[name] = v;
   }
-  if (ch.blink !== false) { const bl = blinkAt(o.id, t); if (bl > (ex.blink ?? 0)) ex.blink = bl; }
+  if (ch.blink !== false) { const bl = Math.max(blinkAt(o.id, t), gaze); if (bl > (ex.blink ?? 0)) ex.blink = bl; }
   for (const s of cp?.speech ?? []) {
     if (t < s.at || t > s.at + s.dur + 0.3) continue;
-    for (const [v, x] of Object.entries(visemesAt(s.keys, t - s.at, s.dur)) as [SceneViseme, number][]) if (x > (ex[v] ?? 0)) ex[v] = x;
+    const vis = s.blend ? visemesBlendAt(s.keys, t - s.at) : visemesAt(s.keys, t - s.at, s.dur);
+    for (const [v, x] of Object.entries(vis) as [SceneViseme, number][]) if (x > (ex[v] ?? 0)) ex[v] = x;
   }
-  for (const k2 of Object.keys(ex) as SceneExpression[]) ex[k2] = Math.round(ex[k2]! * 1e4) / 1e4;
-  return { height: characterHeight(o), layers: layers.filter((l) => l.weight > 1e-4), ...(look ? { look } : {}), expressions: ex };
+  const mixed = mixExpressions(ex) as Partial<Record<SceneExpression, number>>;
+  for (const k2 of Object.keys(mixed) as SceneExpression[]) mixed[k2] = Math.round(mixed[k2]! * 1e4) / 1e4;
+  // Phase 9: hands reaching (the latest reach of each hand, blending from the one before).
+  let hands: SceneCharacterState["hands"];
+  const reachPoint = (tg: ReachTarget): Vec3 => {
+    if (isVec3(tg)) return tg;
+    if (typeof tg === "string") { const p = positionAt(tg, t), other = objOf(doc, tg); return isCharacter(other) ? [p[0], p[1] + characterHeight(other) * 0.62, p[2]] : p; }
+    const [a, b] = tg.between, pa = positionAt(a, t), pb = positionAt(b, t), oa = objOf(doc, a), ob = objOf(doc, b);
+    const hh = Math.min(oa ? characterHeight(oa) : 1.7, ob ? characterHeight(ob) : 1.7);
+    return [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2 + hh * 0.58, (pa[2] + pb[2]) / 2];
+  };
+  for (const hand of ["right", "left"] as const) {
+    const list = (cp?.reaches ?? []).filter((r) => r.hand === hand && r.at <= t);
+    const cur = list[list.length - 1], prev = list[list.length - 2];
+    if (!cur) continue;
+    const x = Math.min(1, Math.max(0, (t - cur.at) / cur.dur)), k = x * x * (3 - 2 * x);
+    const w = lerp(prev ? prev.weight : 0, cur.weight, k);
+    if (w < 1e-4) continue;
+    const to = reachPoint(cur.target), from = prev && prev.weight > 0 ? reachPoint(prev.target) : to;
+    (hands ??= []).push({ hand, target: [0, 1, 2].map((i) => Math.round(lerp(from[i], to[i], k) * 1e4) / 1e4) as Vec3, weight: Math.round(w * 1e4) / 1e4, mode: cur.weight > 0 || !prev ? cur.mode : prev.mode });
+  }
+  return {
+    height: h, layers: layers.filter((l) => l.weight > 1e-4), ...(look ? { look } : {}), expressions: mixed,
+    ...(md.cur !== "neutral" ? { mood: md.cur } : {}), ...(posture ? { posture } : {}),
+    ...(ac.feet ? { ground: groundPlane(doc, pos) } : {}), ...(eyes ? { eyes } : {}), ...(hands ? { hands } : {}),
+    ...(ac.face ? { face: faceChannels(ex) } : {}),
+  };
+}
+
+/** Scene Phase 9 (#364): the ground under a point for foot IK — the terrain's height and slope there when the point is on it, else flat at the point's height. */
+function groundPlane(doc: SceneDoc, p: Vec3): { y: number; gx: number; gz: number } {
+  const g = terrainAt(doc, p[0], p[2]);
+  const r = (n: number) => Math.round(n * 1e4) / 1e4;
+  if (!g || Math.abs(g.y - p[1]) > 0.05) return { y: r(p[1]), gx: 0, gz: 0 };
+  const e = 0.25, at = (x: number, z: number) => terrainAt(doc, x, z)?.y ?? g.y;
+  return { y: r(g.y), gx: r((at(p[0] + e, p[2]) - at(p[0] - e, p[2])) / (2 * e)), gz: r((at(p[0], p[2] + e) - at(p[0], p[2] - e)) / (2 * e)) };
+}
+
+/** Scene Phase 9: a character with acting.ground stands on the terrain wherever it goes (when it was placed on it). */
+function groundSnap(doc: SceneDoc, o: SceneObject, p: Vec3): Vec3 {
+  if (!isCharacter(o) || !actingOf(o.character).ground) return p;
+  const base = objBase(o).position, g0 = terrainAt(doc, base[0], base[2]);
+  if (!g0 || Math.abs(base[1] - g0.y) > 0.5) return p;
+  const g = terrainAt(doc, p[0], p[2]);
+  return g ? [p[0], Math.round(g.y * 1e4) / 1e4, p[2]] : p;
 }
 
 /**
@@ -1468,12 +1681,12 @@ export function stateAt(doc: SceneDoc, t: number): SceneState {
     if (!o || depth > 8) return o ? objBase(o).position : [0, 0, 0];
     depth++;
     try {
-      return evalChain(objBase(o).position, plan.props.get(id)?.get("position") ?? [], at, (s) => {
+      return groundSnap(doc, o, evalChain(objBase(o).position, plan.props.get(id)?.get("position") ?? [], at, (s) => {
         const to = s.to;
         // Scene Phase 2: a seat is where its object is when the move ends.
         if (to && typeof to === "object" && !Array.isArray(to) && "pointOf" in to) { const p = positionAt(to.pointOf, s.at + s.dur); return [p[0], to.y, p[2]]; }
         return to as Val;
-      }) as Vec3;
+      }) as Vec3);
     } finally { depth--; }
   };
   const w = isObj(doc.world) ? doc.world : {};
@@ -1544,9 +1757,9 @@ export function stateAt(doc: SceneDoc, t: number): SceneState {
         return to;
       }) as SceneProps[K];
     };
-    const out: SceneObjectState = { id: o.id, position: prop("position"), rotation: prop("rotation"), scale: prop("scale"), visible: prop("visible"), opacity: prop("opacity"), color: prop("color") };
+    const out: SceneObjectState = { id: o.id, position: groundSnap(doc, o, prop("position")), rotation: prop("rotation"), scale: prop("scale"), visible: prop("visible"), opacity: prop("opacity"), color: prop("color") };
     // Scene Phase 2: characters (pose layers, look, expressions) and objects held in a hand.
-    if (isCharacter(o)) out.character = characterStateAt(doc, o, plan, time, positionAt, camera.position);
+    if (isCharacter(o)) out.character = characterStateAt(doc, o, plan, time, positionAt, camera.position, out.position, out.rotation[1]);
     const hs = plan.holds.get(o.id);
     if (hs) { let last: HoldSeg | undefined; for (const h of hs) if (h.at <= time) last = h; if (last && !last.drop && last.by) out.held = { by: last.by, hand: last.hand ?? "right" }; }
     if (typeof o.model === "string" && o.model) {

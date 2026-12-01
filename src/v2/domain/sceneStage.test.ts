@@ -132,7 +132,8 @@ describe("Scene Phase 4: block_action", () => {
     const calls = r.events.map((e) => `${e.obj}.${e.call}`);
     expect(calls).toEqual(expect.arrayContaining(["ben.sit", "ana.lookAt", "ana.gesture", "ana.expression", "ana.speak", "camera.orbit"]));
     expect(r.doc.shots!.at(-1)!.camera).toMatch(/^cam-closeup-ben/);
-    const talk = r.events.find((e) => e.call === "gesture" && (e.args as { clip: string }).clip === "talk")!;
+    // Phase 9: the line itself brings hand gestures (acting characters); "As Ana talks" is the last talk gesture.
+    const talk = r.events.filter((e) => e.call === "gesture" && (e.args as { clip: string }).clip === "talk").at(-1)!;
     expect(r.events.find((e) => e.call === "orbit")!.at).toBe(talk.at);
     expect(errors(r.doc)).toEqual([]);
   });

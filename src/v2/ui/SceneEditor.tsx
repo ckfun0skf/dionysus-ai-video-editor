@@ -14,6 +14,7 @@ import {
   fogBase, lookTargetOf, postBase, SCENE_AAS, SCENE_TONE_MAPPINGS, skyBase, updateSceneLook, type SceneMaterial, type SceneMaterialType,
   addSceneAnimation, addSceneCharacter, audioVisemeFrames, autoRig, BUILTIN_CLIP_NAMES, glbInfoOfDataUrl, removeSceneAnimation, sceneClipNames,
   visemesFromEnergy, type SceneCharacter,
+  ACTING_PARTS, actingOf, BLENDED_EXPRESSIONS, MOOD_SPECS, SCENE_MOODS, type SceneActing, type SceneMood,
   addSceneCamera, cameraKeyOf, removeSceneCamera, sceneCameraDefs, sceneShots, setSceneShots, updateSceneCamera, type SceneLens,
   applyScenePreset, blockAction, checkScene, SCENE_LOOK_PRESETS, SCENE_PALETTES, SCENE_POST_PRESETS, SCENE_RIG_PRESETS, setMood, TIMES_OF_DAY, type SceneCheck,
   type ScenePalette, type ScenePostPreset, type TimeOfDay,
@@ -330,7 +331,7 @@ export function SceneEditor(props: SceneEditorProps) {
     await edit(character ? "add character" : "add 3D model", (d) => {
       const r = addSceneModel(d, name, data);
       // Scene Phase 2: a character model idles instead of playing the file's first clip.
-      const doc2 = character ? updateSceneObject(r.doc, r.id, { animation: undefined, character: {} }) : r.doc;
+      const doc2 = character ? updateSceneObject(r.doc, r.id, { animation: undefined, character: { acting: true } }) : r.doc;
       return { doc: doc2, sel: { kind: "object", id: r.id }, note: [`Added “${r.id}” (${name})${character ? " as a character" : ""}.`, ...notes].join(" ") };
     });
   };
@@ -1177,7 +1178,28 @@ function CharacterFields({ doc, obj, set }: { doc: SceneDoc; obj: SceneObject; s
     <SelectField label="Walk clip" value={ch.walk ?? "walk"} options={clips} onCommit={(v) => put("walk clip", { walk: v === "walk" ? undefined : v })} />
     <SelectField label="Run clip" value={ch.run ?? "run"} options={clips} onCommit={(v) => put("run clip", { run: v === "run" ? undefined : v })} />
     <CheckField label="Blinks" value={ch.blink !== false} onCommit={(v) => put(v ? "blinking" : "no blinking", { blink: v ? undefined : false })} />
-    <p className="v2-abnote">Add events to make it walk (walkTo), turn, look at something or the camera, sit, gesture, change its expression, speak (lip sync) or pick something up.</p>
+    <ActingFields ch={ch} put={put} />
+    <p className="v2-abnote">Add events to make it walk (walkTo), turn, look at something or the camera, sit, gesture, change its expression or mood, speak (lip sync), reach for, point at or pick something up, or give it to someone.</p>
+  </>;
+}
+
+/** Scene Phase 9 (#364): acting — feet planted on the ground and terrain, turn steps, eyes leading the head, the expressive face — and the starting mood. */
+const ACTING_LABELS: Record<(typeof ACTING_PARTS)[number], string> = { feet: "Feet on the ground (IK)", ground: "Follow the terrain", eyes: "Eyes lead the head", face: "Expressive face", turn: "Steps when turning" };
+function ActingFields({ ch, put }: { ch: SceneCharacter; put: (label: string, patch: Partial<SceneCharacter>) => unknown }) {
+  const flags = actingOf(ch);
+  const on = ch.acting === true || (!!ch.acting && typeof ch.acting === "object");
+  const setPart = (k: (typeof ACTING_PARTS)[number], v: boolean) => {
+    const next: SceneActing = Object.fromEntries(ACTING_PARTS.map((p) => [p, p === k ? v : flags[p]]));
+    const all = ACTING_PARTS.every((p) => next[p]);
+    put(`acting ${k}`, { acting: all ? true : Object.fromEntries(Object.entries(next).filter(([, x]) => !x)) as SceneActing });
+  };
+  return <>
+    <CheckField label="Acting" value={on} onCommit={(v) => put(v ? "acting" : "no acting", { acting: v ? true : undefined })} />
+    {on && <div className="v2-sed-points" role="group" aria-label="Acting parts">
+      {ACTING_PARTS.map((k) => <CheckField key={k} label={ACTING_LABELS[k]} value={flags[k]} onCommit={(v) => setPart(k, v)} />)}
+    </div>}
+    <SelectField label="Mood" value={ch.mood ?? "neutral"} options={[...SCENE_MOODS]} onCommit={(v) => put("mood", { mood: v === "neutral" ? undefined : v as SceneMood })} />
+    {ch.mood && ch.mood !== "neutral" && <p className="v2-abnote">{MOOD_SPECS[ch.mood].description} A mood event changes it over time; adverbs in the blocking (“walks nervously”) set it too.</p>}
   </>;
 }
 
@@ -1551,7 +1573,7 @@ function ArgField({ field: f, value, objIds, onCommit }: { field: SceneArgField;
     }
     case "expressions": {
       const map = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, number> : {};
-      return <>{(["happy", "angry", "sad", "surprised", "relaxed", "blink"] as const).map((k) => <NumField key={k} label={k[0].toUpperCase() + k.slice(1)} value={map[k]} min={0} max={1} step={0.1} optional
+      return <>{(["happy", "angry", "sad", "surprised", "relaxed", "blink", ...BLENDED_EXPRESSIONS] as const).map((k) => <NumField key={k} label={k[0].toUpperCase() + k.slice(1)} value={map[k]} min={0} max={1} step={0.1} optional
         onCommit={(v) => { const next = { ...map }; if (v === undefined) delete next[k]; else next[k] = v; onCommit(Object.keys(next).length ? next : { [k]: 0 }); }} />)}</>;
     }
     case "text": return <TextField label={f.label} value={typeof value === "string" ? value : ""} onCommit={(v) => onCommit(v || undefined)} />;
