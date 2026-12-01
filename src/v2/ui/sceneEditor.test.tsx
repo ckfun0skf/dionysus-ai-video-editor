@@ -428,4 +428,40 @@ describe("P82 scene editor: Script objects", () => {
     expect(t.work().world?.wind).toBeUndefined();
     t.done();
   });
+  it("Scene Phase 6: the asset browser searches the built-in set, adds by reference, and saves a location to the project library", async () => {
+    const t = await open({ time: S });
+    const scene = () => t.click([...t.el.querySelectorAll<HTMLElement>(".v2-sed-tname")].find((b) => b.textContent === "Scene")!);
+    await scene();
+    expect(t.q('[data-testid="scene-asset-browser"]')).toBeTruthy();
+    expect(t.el.querySelectorAll('[data-testid="scene-asset-grid"] [data-asset]').length).toBeGreaterThanOrEqual(90);
+    await t.typeIn(t.q<HTMLInputElement>('[data-testid="scene-asset-search"]'), "tavern");
+    const cards = [...t.el.querySelectorAll<HTMLElement>('[data-testid="scene-asset-grid"] [data-asset]')].map((c) => c.dataset.asset);
+    expect(cards[0]).toBe("tavern");
+    await t.click(t.q('[data-use="tavern"]'));
+    const w = t.work();
+    expect(w.objects.find((o) => o.id === "tavern")).toMatchObject({ model: "tavern.glb", size: 9 });
+    expect(w.assets).toEqual({ "tavern.glb": "tavern" });
+    expect(w.files ?? {}).not.toHaveProperty("tavern.glb");
+    // Kinds filter; a sky becomes the environment.
+    await scene();
+    await t.typeIn(t.q<HTMLInputElement>('[data-testid="scene-asset-search"]'), "");
+    await t.click(t.q('[data-filter="hdri"]'));
+    expect([...t.el.querySelectorAll<HTMLElement>('[data-testid="scene-asset-grid"] [data-asset]')].map((c) => c.dataset.asset)).toEqual(["sky-day", "sky-sunset", "sky-dusk", "sky-night"]);
+    await t.click(t.q('[data-use="sky-dusk"]'));
+    expect(t.work().world?.environment).toEqual({ file: "sky-dusk.hdr", background: true });
+    await t.undo();
+    expect(t.work().world?.environment).toBeUndefined();
+    // Save a location: one project undo step; it shows under This project and can be placed.
+    await scene();
+    await t.click(t.button(/Save location/));
+    await t.typeIn(t.q<HTMLInputElement>('[data-testid="scene-save-form"] input[aria-label="Name"]'), "The square");
+    await t.click([...t.q('[data-testid="scene-save-form"]').querySelectorAll("button")].find((b) => b.textContent === "Save")!);
+    const lib = t.e.getState().project.sceneLibrary!;
+    expect(Object.values(lib)).toEqual([expect.objectContaining({ title: "The square", kind: "location" })]);
+    expect(Object.values(lib)[0].block?.objects?.map((o) => o.id)).toEqual(expect.arrayContaining(["floor", "tavern"]));
+    await t.click(t.q('[data-filter="all"]'));
+    await t.click(t.q('[data-source="project"]'));
+    expect([...t.el.querySelectorAll<HTMLElement>('[data-testid="scene-asset-grid"] [data-asset]')].map((c) => c.dataset.asset)).toEqual(["my/square"]);
+    t.done();
+  });
 });

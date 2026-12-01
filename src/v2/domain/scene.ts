@@ -26,6 +26,7 @@
  */
 import { checkParamValue, cleanParamDecls, validateParamDecls, type HtmlClipParam, type HtmlParamValue } from "./htmlClipPackage";
 import { glbInfoOfDataUrl } from "./glb";
+import { isAssetRefValue, sceneFileTable, validateSceneAssets } from "./sceneAssets";
 import { scriptCodeOf, scriptParamsProblem, scriptProblems, type SceneScriptParams } from "./sceneScriptCode";
 import {
   fogBase, getLookProp, lookValueProblem, postBase, SCENE_LOOK_CALLS, SCENE_LOOK_IDS, setLookProp, skyBase, SUN_DISTANCE, sunDirection,
@@ -167,6 +168,11 @@ export interface SceneDoc {
   shots?: SceneShot[];
   /** Scene Phase 5 (#354): where each file came from (licence and credit), by file name. */
   library?: Record<string, SceneLibraryEntry>;
+  /**
+   * Scene Phase 6 (#361): files by reference — file name → asset id in the built-in CC0 set or the project library
+   * (domain/sceneAssets.ts). Used like `files` names; loaded when the scene is drawn, never copied into the scene.
+   */
+  assets?: Record<string, string>;
 }
 
 export interface SceneIssue { level: "error" | "warning"; path: string; message: string }
@@ -285,7 +291,9 @@ export function validateScene(raw: unknown): SceneIssue[] {
   if (raw.format !== SCENE_FORMAT) err("format", `"format" must be "${SCENE_FORMAT}".`);
   if (raw.name !== undefined && typeof raw.name !== "string") err("name", "\"name\" must be a string.");
   if (raw.durationSec !== undefined && !(num(raw.durationSec) && raw.durationSec > 0)) err("durationSec", "\"durationSec\" must be a number above 0.");
-  const files = isObj(raw.files) ? raw.files : {};
+  // Scene Phase 6 (#361): asset refs count as files for the checks below (a marker, never a data: URL).
+  const files: Record<string, unknown> = sceneFileTable({ files: isObj(raw.files) ? raw.files as Record<string, string> : undefined, assets: isObj(raw.assets) ? raw.assets as Record<string, string> : undefined });
+  validateSceneAssets(raw.assets, isObj(raw.files) ? raw.files : {}, err, warn);
   if (raw.files !== undefined) {
     if (!isObj(raw.files)) err("files", "\"files\" must be an object of file name → data: URL.");
     else for (const [n, d] of Object.entries(raw.files)) {
@@ -355,7 +363,7 @@ export function validateScene(raw: unknown): SceneIssue[] {
       if (typeof o.model !== "string" || !o.model) err(`${p}.model`, "must be a file name.");
       else if (typeof files[o.model] !== "string") warn(`${p}.model`, `"${o.model}" is not in "files"; the object is drawn as a ${fallback}.`);
       else if (!/\.(glb|gltf)$/i.test(o.model) && !(/\.vrm$/i.test(o.model) && isObj(o.character))) warn(`${p}.model`, `"${o.model}" is not a .glb or .gltf file (or a .vrm character); it may not load (then a ${fallback} is drawn).`);
-      else if (/\.(glb|vrm)$/i.test(o.model) && !glbInfoOfDataUrl(files[o.model] as string)) warn(`${p}.model`, `"${o.model}" is not a readable GLB; the object is drawn as a ${fallback}.`);
+      else if (/\.(glb|vrm)$/i.test(o.model) && !isAssetRefValue(files[o.model]) && !glbInfoOfDataUrl(files[o.model] as string)) warn(`${p}.model`, `"${o.model}" is not a readable GLB; the object is drawn as a ${fallback}.`);
     }
     if (o.animation !== undefined) {
       const a = animOf(o.animation);
@@ -376,6 +384,7 @@ export function validateScene(raw: unknown): SceneIssue[] {
         if (o.model !== undefined) err(`${p}.script`, "An object has a model or a script, not both.");
         const data = files[sc.file];
         if (typeof data !== "string") warn(`${p}.script.file`, `"${sc.file}" is not in "files"; the object is drawn as a ${fallback}.`);
+        else if (isAssetRefValue(data)) err(`${p}.script.file`, `"${sc.file}" is an asset ref; a script must be an embedded file.`);
         else {
           const code = scriptCodeOf(data);
           if (code === undefined) err(`${p}.script.file`, `"${sc.file}" can't be read as text (a data: URL of UTF-8 JavaScript).`);
@@ -569,8 +578,9 @@ function validateAnimations(doc: SceneDoc, files: Record<string, unknown>, err: 
     const known = ["file", "clip", "rig", "stride", "length", "loop", "mask"];
     for (const k of Object.keys(x)) if (!known.includes(k)) err(`${p}.${k}`, `is not a field (${known.join(", ")}).`);
     if (typeof files[x.file] !== "string") { warn(`${p}.file`, `"${x.file}" is not in "files"; the clip does nothing.`); continue; }
-    const info = glbInfoOfDataUrl(files[x.file] as string);
-    if (!info) warn(`${p}.file`, `"${x.file}" is not a readable GLB.`);
+    const info = isAssetRefValue(files[x.file]) ? undefined : glbInfoOfDataUrl(files[x.file] as string);
+    if (isAssetRefValue(files[x.file])) { /* checked when the scene is drawn */ }
+    else if (!info) warn(`${p}.file`, `"${x.file}" is not a readable GLB.`);
     else {
       const clips = info.animations.map((c) => c.name);
       if (x.clip !== undefined && (typeof x.clip !== "string" || !clips.includes(x.clip))) warn(`${p}.clip`, `"${x.file}" has no animation ${JSON.stringify(x.clip)} (it has ${clips.map((c) => `"${c}"`).join(", ") || "none"}).`);

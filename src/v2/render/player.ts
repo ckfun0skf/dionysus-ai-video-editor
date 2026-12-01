@@ -36,6 +36,7 @@ import { HtmlClipHost, isValidFrame, type FrameIssue, type HtmlClipInit } from "
 import { bindingSignature, resolveClipBindings } from "../domain/htmlClipBindings";
 import { readManifest, resolveHtmlParams, type HtmlClipManifest } from "../domain/htmlClipPackage";
 import { parseScene, type SceneDoc } from "../domain/scene";
+import { SceneAssetFiles } from "./sceneAssetFiles";
 import { scenePage, scenePageKey } from "./scenePage";
 import type { ExportVideoFrames } from "./export/videoFrames";
 import { withBlend } from "./blend";
@@ -268,11 +269,18 @@ export class Player {
 
   /** P74: scene documents by blob key (undefined while loading, null when unreadable); export waits for `ready`. */
   private sceneDocs = new Map<string, { doc: SceneDoc | null | undefined; ready: Promise<void> }>();
+  /** Scene Phase 6 (#361): files scenes refer to by asset id (built-in set, project library), loaded once each. */
+  readonly sceneAssets = new SceneAssetFiles({ blobs: { get: (k) => this.blobs.get(k) }, library: () => this.project?.sceneLibrary });
+  /** A scene with its asset files filled in (now, or once they are loaded). */
+  private async withAssets(doc: SceneDoc): Promise<SceneDoc> {
+    const r = this.sceneAssets.resolve(doc);
+    return r.ready ? r.ready : r.doc;
+  }
   private sceneDoc(blobKey: string): SceneDoc | null | undefined {
     let e = this.sceneDocs.get(blobKey);
     if (!e) {
       const entry: { doc: SceneDoc | null | undefined; ready: Promise<void> } = { doc: undefined, ready: Promise.resolve() };
-      entry.ready = this.blobs.get(blobKey).then((b) => b?.text()).then((t) => { entry.doc = t == null ? null : parseScene(t).doc ?? null; }, () => { entry.doc = null; })
+      entry.ready = this.blobs.get(blobKey).then((b) => b?.text()).then(async (t) => { const d = t == null ? null : parseScene(t).doc ?? null; entry.doc = d ? await this.withAssets(d) : null; }, () => { entry.doc = null; })
         .then(() => { if (!this.playing) this.draw(); });
       this.sceneDocs.set(blobKey, (e = entry));
     }
@@ -285,7 +293,14 @@ export class Player {
    */
   primeSceneDoc(blobKey: string, doc: SceneDoc) {
     if (this.sceneDocs.get(blobKey)?.doc) return;
-    this.sceneDocs.set(blobKey, { doc, ready: Promise.resolve() });
+    const r = this.sceneAssets.resolve(doc);
+    if (r.ready) {
+      const entry: { doc: SceneDoc | null | undefined; ready: Promise<void> } = { doc: undefined, ready: Promise.resolve() };
+      entry.ready = r.ready.then((d) => { entry.doc = d; if (!this.playing) this.draw(); });
+      this.sceneDocs.set(blobKey, entry);
+      return;
+    }
+    this.sceneDocs.set(blobKey, { doc: r.doc, ready: Promise.resolve() });
     if (!this.playing) this.draw();
   }
 
@@ -295,9 +310,15 @@ export class Player {
    */
   previewSceneDoc(blobKey: string, doc: SceneDoc | undefined) {
     if (doc) {
+      // Scene Phase 6: an asset added in the editor is drawn once its file is loaded (the last preview stays until then).
+      const r = this.sceneAssets.resolve(doc);
+      if (r.ready) { const want = doc; this.previewWant.set(blobKey, want); void r.ready.then((d) => { if (this.previewWant.get(blobKey) === want) this.previewSceneDoc(blobKey, d); }); return; }
+      this.previewWant.delete(blobKey);
+      doc = r.doc;
       if (!this.scenePreviews.has(blobKey)) this.scenePreviews.set(blobKey, this.sceneDocs.get(blobKey));
       this.sceneDocs.set(blobKey, { doc, ready: Promise.resolve() });
     } else {
+      this.previewWant.delete(blobKey);
       if (!this.scenePreviews.has(blobKey)) return;
       const was = this.scenePreviews.get(blobKey);
       this.scenePreviews.delete(blobKey);
@@ -306,6 +327,8 @@ export class Player {
     if (!this.playing) this.draw();
   }
   private scenePreviews = new Map<string, { doc: SceneDoc | null | undefined; ready: Promise<void> } | undefined>();
+  /** The editor's latest preview while its asset files load (an older load must not overwrite it). */
+  private previewWant = new Map<string, SceneDoc>();
 
   /** P74: the sandboxed iframe of a scene clip: the built-in scene page (render/scenePage.ts) for this document. */
   private sceneHost(placementId: string, blobKey: string, w: number, h: number): HtmlClipHost {

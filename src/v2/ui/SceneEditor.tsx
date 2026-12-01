@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   addSceneEvent, addSceneLight, moveEventProblem, moveSceneEventTo, retimeSceneEvent, sceneSnapTargets, addSceneModel, addSceneObject, callTweens, clipVersion, duplicateSceneEvent, isVec3, modelAnimations, modelNodes,
@@ -24,6 +24,8 @@ import { cmd, type Engine } from "../engine";
 import type { BlobStore } from "../ports";
 import { readAttachedFiles } from "./CodeEditor";
 import { Ic } from "./Icon";
+import { SceneAssetBrowser, type SceneLibraryHost } from "./SceneAssetBrowser";
+import { SceneAssetFiles } from "../render";
 import { cachedSceneDoc, rememberSceneDoc, sceneVersion } from "./sceneAsset";
 import { sceneDraftKey, sceneDrafts, type SceneDraft, type SceneDraftStore } from "./sceneDrafts";
 import { SceneEditView, type EditDragPhase, type EditViewApi, type EditViewOpts, type SceneScriptIssue } from "./SceneEditView";
@@ -351,6 +353,20 @@ export function SceneEditor(props: SceneEditorProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const ready = !!doc;
   useEffect(() => { if (ready && !rootRef.current?.contains(document.activeElement)) rootRef.current?.focus({ preventScroll: true }); }, [ready]);
+  // Scene Phase 6 (#361): the Edit view draws asset refs once their files are loaded (the scene itself never holds them).
+  const projectRef = useRef(project); projectRef.current = project;
+  const assetFiles = useMemo(() => new SceneAssetFiles({ blobs, library: () => projectRef.current.sceneLibrary }), [blobs]);
+  const viewSource = draft?.doc ?? doc;
+  const [viewResolved, setViewResolved] = useState<{ from?: SceneDoc; doc?: SceneDoc }>({});
+  useEffect(() => {
+    if (!viewSource) return;
+    const r = assetFiles.resolve(viewSource);
+    if (!r.ready) { setViewResolved({ from: viewSource, doc: r.doc }); return; }
+    let live = true;
+    void r.ready.then((d) => { if (live) setViewResolved({ from: viewSource, doc: d }); });
+    return () => { live = false; };
+  }, [viewSource, assetFiles, project.sceneLibrary]);
+  const libraryHost = useMemo<SceneLibraryHost & { selected?: string }>(() => ({ project, engine, blobs, selected: sel.kind === "object" ? sel.id : undefined }), [project, engine, blobs, sel]);
 
   if (!doc) {
     const err = loaded?.key === blobKey ? loaded?.error : undefined;
@@ -673,7 +689,7 @@ export function SceneEditor(props: SceneEditorProps) {
   const gzInfoEl = <p className={`v2-sed-gzinfo${mobile ? " is-strip" : ""}`} role="status" data-testid="scene-gizmo-info" title={gzInfo}>{gzInfo}</p>;
   const editView = view === "edit" && (
     <div className="v2-sed-editview" data-testid="scene-edit-view">
-      <SceneEditView doc={editDoc} state={viewState.current.s} sel={gzSel} opts={gzOpts} touch={mobile} onPick={onPick} onDrag={onGizmo} api={viewApi}
+      <SceneEditView doc={viewResolved.from === editDoc && viewResolved.doc ? viewResolved.doc : editDoc} state={viewState.current.s} sel={gzSel} opts={gzOpts} touch={mobile} onPick={onPick} onDrag={onGizmo} api={viewApi}
         lights={editLights} aspect={aspect} onScriptIssues={setScriptIssues} />
       {gzSel === SCENE_CAMERA || gzSel === GIZMO_CAMERA_TARGET ? <div className="v2-sed-chips is-modes" role="toolbar" aria-label="Camera gizmo">
         {gzChip("Move camera", "camera", camPart === "position", () => setCamPart("position"), "Move the camera (its position)", false)}
@@ -765,7 +781,7 @@ export function SceneEditor(props: SceneEditorProps) {
     <button type="button" className="v2-btn" onClick={() => { if (stored && blobKey && version) put({ doc: stored, saved: stored, past: [], future: [], baseKey: blobKey, baseVersionId: version.id }); setNote("Loaded the scene the clip shows now."); }}>Load the new scene</button>
   </p>;
 
-  return (
+  return (<SceneLibraryContext.Provider value={libraryHost}>
     <div ref={rootRef} tabIndex={-1} className={`v2-scene-editor ${mobile ? "is-phone" : "is-desk"}`} role="dialog" aria-label="Scene editor" data-testid="scene-editor" onKeyDown={(e) => {
       // Inside the editor the app's shortcuts are off (it is a dialog); these few work here, never in a field.
       // Esc: a field with typed changes reverts them first (it stops the key); otherwise it closes the editor (asking
@@ -795,6 +811,7 @@ export function SceneEditor(props: SceneEditorProps) {
       </> : <div className="v2-sed-body">{tracksEl}{panel}</div>}
       {dialogs}
     </div>
+  </SceneLibraryContext.Provider>
   );
 }
 
@@ -1558,6 +1575,8 @@ function ArgField({ field: f, value, objIds, onCommit }: { field: SceneArgField;
  * uses) and the asset library: the built-in CC0 starter pack, the scene's files with their licence and credit, an
  * import with licence fields, and links to CC0 sources (downloads happen on the user's side). One undo step each.
  */
+/** Scene Phase 6 (#361): the project, engine and blob store for the asset browser (project library). */
+const SceneLibraryContext = createContext<(SceneLibraryHost & { selected?: string }) | undefined>(undefined);
 const RECIPE_LABEL: Record<WorldRecipe, string> = { terrain: "Terrain", forest: "Forest", trees: "Trees", grass: "Grass", flowers: "Flowers", bushes: "Bushes", rocks: "Rocks", reeds: "Reeds", stream: "Stream", pond: "Pond", fireflies: "Fireflies", dust: "Dust motes", rain: "Rain", snow: "Snow", embers: "Embers" };
 const SCATTER_RECIPE: Record<string, WorldRecipe> = { tree: "trees", grass: "grass", bush: "bushes", rock: "rocks" };
 const LICENSES = ["CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "other"];
@@ -1573,6 +1592,7 @@ function WorldSection({ doc, edit, all }: { doc: SceneDoc; edit: Edit; all: bool
     if ("error" in x) return { doc: d, note: x.error };
     return { doc: x.doc, sel: { kind: "object", id: x.ids[0] }, note: `Added “${x.ids[0]}”.${x.notes.length ? ` ${x.notes.join(" ")}` : ""}` };
   });
+  const host = useContext(SceneLibraryContext);
   const place = (id: string) => void edit("place asset", (d) => {
     const a = addLibraryAsset(d, id);
     if ("error" in a) return { doc: d, note: a.error };
@@ -1592,7 +1612,8 @@ function WorldSection({ doc, edit, all }: { doc: SceneDoc; edit: Edit; all: bool
       <NumField label="Wind direction (°)" value={wind.direction ?? 0} step={5} onCommit={(v) => edit("wind direction", (d) => setSceneWind(d, { direction: v }))} />
       <button type="button" className="v2-btn" onClick={() => void edit("no wind", (d) => setSceneWind(d, null))}>Remove wind</button>
     </> : <button type="button" className="v2-btn" data-testid="scene-add-wind" onClick={() => void edit("wind", (d) => setSceneWind(d, { strength: 1, speed: 1, direction: 0 }))}><Ic g="＋" size={16} /> Wind</button>}
-    <h6>Asset library</h6>
+    {host && <SceneAssetBrowser doc={doc} edit={edit} host={host} selected={host.selected} />}
+    <h6>Starter pack</h6>
     <p className="v2-abnote">Starter pack (stylized, made by Dionysus, CC0). Place one, or scatter it over the ground.</p>
     <ul className="v2-scene-list" aria-label="Starter pack" data-testid="scene-starter-pack">
       {lib.starter.map((a) => <li key={a.id} className="v2-sed-row">
@@ -1602,7 +1623,7 @@ function WorldSection({ doc, edit, all }: { doc: SceneDoc; edit: Edit; all: bool
       </li>)}
     </ul>
     {lib.scene.length > 0 && <>
-      <p className="v2-abnote">In this scene (licence and credit):</p>
+      <p className="v2-abnote">Embedded in this scene (licence and credit):</p>
       <ul className="v2-scene-list" aria-label="Scene library" data-testid="scene-library">
         {lib.scene.map((e) => <li key={e.file} className="v2-sed-row">
           <span>{e.title || e.file}</span> <small>{e.license}{e.author ? ` · ${e.author}` : ""}{e.usedBy.length ? ` · used by ${e.usedBy.join(", ")}` : ""}</small>
@@ -1610,7 +1631,7 @@ function WorldSection({ doc, edit, all }: { doc: SceneDoc; edit: Edit; all: bool
         </li>)}
       </ul>
     </>}
-    <button type="button" className="v2-btn" onClick={() => input.current?.click()}><Ic g="⇪" size={16} /> Import asset (GLB, texture, HDRI)…</button>
+    <button type="button" className="v2-btn" onClick={() => input.current?.click()}><Ic g="⇪" size={16} /> Embed a file in this scene only (GLB, texture, HDRI)…</button>
     <input ref={input} type="file" hidden accept=".glb,.png,.jpg,.jpeg,.webp,.hdr" data-testid="scene-library-input" onChange={(e) => {
       const f = e.target.files?.[0]; e.target.value = "";
       if (f) void fileDataUrl(f).then((url) => setPending({ name: f.name.replace(/[^A-Za-z0-9 _.()-]/g, "_").replace(/^[^A-Za-z0-9]+/, "") || "asset.glb", url }));

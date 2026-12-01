@@ -10,6 +10,7 @@
 import type { SceneDoc, SceneObject, Vec3 } from "./scene";
 import { freeObjectId } from "./sceneEdit";
 import { starterAsset, starterAssetDataUrl, starterFileName, starterLibraryEntry, STARTER_ASSETS } from "./sceneStarterPack";
+import { addAssetRef, findSceneAsset, sceneFileTable, type SceneLibraryStore } from "./sceneAssets";
 import { CC0_SOURCES, PARTICLE_PRESETS, type SceneLibraryEntry, type SceneWind, type SceneWorldKind } from "./sceneWorld";
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -72,8 +73,10 @@ export interface WorldPieceOptions {
   at?: [number, number] | Vec3;
   /** The stage it surrounds (stage_scene's width and depth; default 12 × 8). */
   stage?: { width?: number; depth?: number };
-  /** Scatter: a starter asset id or a file in the scene to copy (default the recipe's starter asset). */
+  /** Scatter: a file in the scene, an asset id (Scene Phase 6: built-in set or project library) or a starter asset id to copy (default the recipe's starter asset). */
   asset?: string;
+  /** Scene Phase 6: the project library, for project asset ids. */
+  lib?: SceneLibraryStore;
   seed?: number;
   /** Fields merged over the recipe's (terrain / scatter / water / particles fields). */
   spec?: Record<string, unknown>;
@@ -102,8 +105,13 @@ export function addWorldPiece(doc: SceneDoc, kind: string, o: WorldPieceOptions 
   let model: string | undefined;
   if (kindOf === "scatter") {
     const want = o.asset ?? DEFAULT_ASSET[r]!;
-    if (isObj(d.files) && typeof d.files[want] === "string") model = want;
-    else {
+    // A starter-pack id keeps its Phase 5 meaning; other ids are built-in or project assets.
+    const lib = o.asset && !starterAsset(want) ? findSceneAsset(want, o.lib) : undefined;
+    if (typeof sceneFileTable(d)[want] === "string") model = want;
+    else if (lib && (lib.kind === "model") && !lib.block) {
+      const r = addAssetRef(d, lib); d = r.doc; model = r.file;
+      notes.push(`Uses ${lib.title} (${lib.origin === "builtin" ? `built-in, ${lib.license}` : "project library"}) as ${model}.`);
+    } else {
       const a = addLibraryAsset(d, want);
       if ("error" in a) return { error: `"asset": no file "${want}" in the scene and ${a.error}` };
       d = a.doc; model = a.file;

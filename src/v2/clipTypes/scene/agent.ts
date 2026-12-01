@@ -17,9 +17,11 @@ import {
   newId, newSceneFromInput, ops, parseScene, presetSummary, reviewTimes, SCENE_MIME, SCENE_PALETTES, SCENE_POST_PRESETS, SCENE_PRESETS, sceneCameraDefs, sceneForAgent,
   sceneMediaRef, sceneObjectsForAgent, secondsToTicks, SET_PIECES, setSceneShots, STAGE_SPOTS, ticksToSeconds, TIMES_OF_DAY, timelineReview, validateScene, versionOfPlacement,
   emptyScene, sceneCredits, sceneLibrary, WORLD_RECIPES,
-  type AssetVersion, type Placement, type Project, type SceneCheck, type SceneDoc, type StageBrief,
+  blockFromScene, projectAssetId, projectAssetProblem, removeProjectSceneAsset, sceneAssetCredits, searchSceneAssets, setProjectSceneAsset, SCENE_ASSET_KINDS,
+  type AssetVersion, type Placement, type Project, type ProjectSceneAsset, type SceneAssetKind, type SceneCheck, type SceneDoc, type StageBrief,
 } from "../../domain";
 import type { ClipAgentApi, ClipAgentResult } from "../types";
+import { polyHavenDownload, polyHavenSearch } from "./polyHaven";
 
 const fail = (text: string): ClipAgentResult => ({ ok: false, changed: false, text });
 
@@ -217,6 +219,9 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
     }) };
   }
   if (name === "draft_scene_from_shot") return draftFromShot(a, api, blobs);
+  // Scene Phase 6 (#361): the shared asset library (search and project-level saves need no clip).
+  if (name === "search_assets") return searchAssets(a, api);
+  if (name === "save_asset" && (a.clipId === undefined || a.clipId === "")) return saveAsset(a, api, blobs, undefined);
   // Scene Phase 5 (#354): the asset library (the starter pack and CC0 sources need no clip).
   if (name === "list_scene_library" && (a.clipId === undefined || a.clipId === "")) {
     const lib = sceneLibrary(emptyScene());
@@ -241,7 +246,8 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
   if (name === "get_scene") {
     return { ok: true, changed: false, text: json({ clipId, assetId: asset.id, version: versionInfo, clipSec: { start: ticksToSeconds(pl.startTicks), length: ticksToSeconds(pl.durationTicks), sceneFrom: ticksToSeconds(pl.sourceInTicks) }, scene: sceneForAgent(doc), problems: validateScene(doc) }) };
   }
-  if (name === "list_scene_library") return { ok: true, changed: false, text: json({ clipId, ...sceneLibrary(doc), recipes: WORLD_RECIPES, credits: sceneCredits(doc) }) };
+  if (name === "list_scene_library") return { ok: true, changed: false, text: json({ clipId, ...sceneLibrary(doc), recipes: WORLD_RECIPES, credits: [...sceneCredits(doc), ...sceneAssetCredits(doc, p.sceneLibrary)], assets: doc.assets ?? {} }) };
+  if (name === "save_asset") return saveAsset(a, api, blobs, doc);
   if (name === "list_scene_objects") return { ok: true, changed: false, text: json({ clipId, version: versionInfo, ...sceneObjectsForAgent(doc) }) };
   if (name === "check_scene" || name === "review_scene") {
     const camera = typeof a.camera === "string" && a.camera ? a.camera : undefined;
@@ -258,11 +264,16 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
 
   const input = await withFiles(name, a);
   if ("error" in input && typeof input.error === "string" && Object.keys(input).length === 1) return fail(input.error);
+  // Scene Phase 6 (#361): a Poly Haven asset ("polyhaven/<id>") is fetched into the project library on first use.
+  for (const ref of polyHavenRefs(name, input as Record<string, unknown>)) {
+    const got = await fetchPolyHaven(api, blobs, ref);
+    if ("error" in got) return fail(got.error);
+  }
   let r: { ok: true; doc: SceneDoc; info: Record<string, unknown>; warnings: string[] } | { ok: false; error: string };
   if (name === "apply_scene_edits") {
-    const b = applySceneEdits(doc, (input as Record<string, unknown>).edits);
+    const b = applySceneEdits(doc, (input as Record<string, unknown>).edits, { lib: api.project().sceneLibrary });
     r = b.ok ? { ok: true, doc: b.doc, info: { edits: b.results.length, results: b.results }, warnings: b.warnings } : b;
-  } else r = applySceneTool(name as Parameters<typeof applySceneTool>[0], doc, input as Record<string, unknown>);
+  } else r = applySceneTool(name as Parameters<typeof applySceneTool>[0], doc, input as Record<string, unknown>, { lib: api.project().sceneLibrary });
   if (!r.ok) return fail(r.error);
   if (r.doc === doc) return { ok: true, changed: false, text: json({ clipId, ...r.info, unchanged: true, version: versionInfo }) };
   const mode = (a.mode as clipVersion.VersionSaveMode | undefined) ?? clipVersion.versionSaveModeOf(p);
@@ -285,4 +296,109 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
   const saved = coalesce ? "updated this session's version" : mode === "new" ? "new version" : "replaced the shown version";
   const info = { id: shown?.id, number: a2.versions.findIndex((v) => v.id === shown?.id) + 1, of: a2.versions.length, mode, saved };
   return { ok: true, changed, text: json({ clipId, ...r.info, ...(r.warnings.length ? { warnings: r.warnings } : {}), version: info }) };
+}
+
+// ---------------------------------------------------------------- Scene Phase 6 (#361): the shared asset library
+
+/** search_assets: compact hits from the built-in set and the project library, or Poly Haven on demand. */
+async function searchAssets(a: Record<string, unknown>, api: ClipAgentApi): Promise<ClipAgentResult> {
+  const kinds = SCENE_ASSET_KINDS as readonly string[];
+  const kind = a.kind;
+  if (kind !== undefined && !(typeof kind === "string" && kinds.includes(kind)) && !(Array.isArray(kind) && kind.every((k) => kinds.includes(k as string)))) return fail(`"kind" must be one of ${SCENE_ASSET_KINDS.join(", ")} (or a list).`);
+  if (a.tags !== undefined && !(Array.isArray(a.tags) && a.tags.every((t) => typeof t === "string"))) return fail('"tags" must be a list of words.');
+  const limit = typeof a.limit === "number" ? a.limit : 20;
+  if (a.source === "polyhaven") return searchPolyHaven(typeof a.query === "string" ? a.query : "", typeof kind === "string" ? kind : undefined, limit);
+  if (a.source !== undefined && a.source !== "builtin" && a.source !== "project" && a.source !== "all") return fail('"source" must be builtin, project, all (default) or polyhaven.');
+  const r = searchSceneAssets(api.project().sceneLibrary, { query: typeof a.query === "string" ? a.query : undefined, kind: kind as SceneAssetKind | undefined, tags: a.tags as string[] | undefined, style: typeof a.style === "string" ? a.style : undefined, source: a.source as "builtin" | "project" | "all" | undefined, limit });
+  return { ok: true, changed: false, text: JSON.stringify({ ...r, ...(r.total > r.hits.length ? { more: r.total - r.hits.length } : {}), next: "use_asset { clipId, asset: id, at? } adds one (files load when drawn; nothing is copied into the scene)." }) };
+}
+
+/** Poly Haven's HDRIs and textures by words: ids as "polyhaven/<slug>". */
+async function searchPolyHaven(query: string, kind: string | undefined, limit: number): Promise<ClipAgentResult> {
+  if (kind !== undefined && kind !== "hdri" && kind !== "texture") return fail('Poly Haven has kind "hdri" and "texture" assets (models stay in the built-in set and your imports).');
+  const r = await polyHavenSearch(query, kind, limit);
+  if ("error" in r) return fail(r.error);
+  return { ok: true, changed: false, text: JSON.stringify({ ...r, note: "CC0. use_asset { asset: \"polyhaven/<slug>\" } fetches it at 1K into the project library (once) with its credit." }) };
+}
+
+/** Asset refs in a tool input that name a Poly Haven asset (use_asset, also inside apply_scene_edits). */
+function polyHavenRefs(name: string, a: Record<string, unknown>): string[] {
+  const one = (x: Record<string, unknown>, tool: string) => (tool === "use_asset" && typeof x.asset === "string" && x.asset.startsWith("polyhaven/") ? [x.asset] : []);
+  if (name === "apply_scene_edits" && Array.isArray(a.edits)) return a.edits.flatMap((e) => (e && typeof e === "object" ? one(e as Record<string, unknown>, String((e as Record<string, unknown>).tool)) : []));
+  return one(a, name);
+}
+
+/** Fetch a Poly Haven HDRI (1K .hdr) or texture (1K diffuse .jpg) into the project library, once. */
+async function fetchPolyHaven(api: ClipAgentApi, blobs: NonNullable<ClipAgentApi["blobs"]>, ref: string): Promise<{ ok: true } | { error: string }> {
+  if (api.project().sceneLibrary?.[ref]) return { ok: true };
+  const got = await polyHavenDownload(ref);
+  if ("error" in got) return got;
+  const blobKey = `scene-library/${newId("ast")}`;
+  await blobs.put(blobKey, got.blob);
+  const entry: ProjectSceneAsset = { ...got.entry, file: { ...got.entry.file, blobKey } };
+  const changed = api.edit(`Library: ${entry.title}`, (p) => setProjectSceneAsset(p, entry));
+  return changed ? { ok: true } : { error: "The asset could not be added to the project library." };
+}
+
+const dataUrlBytes = (dataUrl: string): { bytes: Uint8Array; mime: string } => {
+  const mime = /^data:([^;,]*)[;,]/.exec(dataUrl)?.[1] || "application/octet-stream";
+  const bin = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { bytes, mime };
+};
+
+/** save_asset: a building block from a scene (character / location / rig), a file into the project library, or remove one. */
+async function saveAsset(a: Record<string, unknown>, api: ClipAgentApi, blobs: NonNullable<ClipAgentApi["blobs"]>, doc: SceneDoc | undefined): Promise<ClipAgentResult> {
+  const p0 = api.project();
+  if (typeof a.remove === "string") {
+    if (!p0.sceneLibrary?.[a.remove]) return fail(`No project asset "${a.remove}". search_assets { source: "project" } lists them.`);
+    const id = a.remove;
+    const changed = api.edit("Remove from library", (p) => removeProjectSceneAsset(p, id));
+    return { ok: true, changed, text: JSON.stringify({ removed: id }) };
+  }
+  const kind = a.kind as SceneAssetKind | undefined;
+  if (!kind || !(SCENE_ASSET_KINDS as readonly string[]).includes(kind)) return fail(`"kind" must be one of ${SCENE_ASSET_KINDS.join(", ")}.`);
+  const title = typeof a.name === "string" && a.name.trim() ? a.name.trim().slice(0, 80) : undefined;
+  if (!title) return fail('Give "name" (e.g. "Ana", "the tavern"): scenes use the asset by it.');
+  const tags = Array.isArray(a.tags) ? a.tags.filter((t): t is string => typeof t === "string").slice(0, 12) : undefined;
+  const existing = Object.values(p0.sceneLibrary ?? {}).find((x) => x.title.toLowerCase() === title.toLowerCase() && x.kind === kind);
+  const id = existing?.id ?? projectAssetId(p0.sceneLibrary, title);
+  const now = new Date().toISOString();
+  if (kind === "character" && !a.file || kind === "location" || kind === "rig") {
+    if (!doc) return fail(`Give "clipId": a ${kind} is saved from a 3D scene clip (or a character from a "file").`);
+    const objects = Array.isArray(a.objects) ? a.objects.filter((x): x is string => typeof x === "string") : typeof a.objectId === "string" ? [a.objectId] : undefined;
+    const b = blockFromScene(doc, kind, { objects, camera: typeof a.camera === "string" ? a.camera : undefined }, p0.sceneLibrary);
+    if ("error" in b) return fail(b.error);
+    // Embedded files go to the library once; the block refers to them by id.
+    const files: ProjectSceneAsset[] = [];
+    for (const e of b.embedded) {
+      const { bytes, mime } = dataUrlBytes(e.dataUrl);
+      const blobKey = `scene-library/${newId("ast")}`;
+      await blobs.put(blobKey, new Blob([bytes], { type: mime }));
+      const fileKind: SceneAssetKind = /\.hdr$/i.test(e.file) ? "hdri" : /\.(jpe?g|png|webp)$/i.test(e.file) ? "texture" : "model";
+      files.push({ id: e.id, title: e.title ?? e.file, kind: fileKind, license: e.license ?? "as in the scene it came from", ...(e.author ? { author: e.author } : {}), ...(e.source ? { source: e.source } : {}), file: { blobKey, name: e.file, mime, bytes: bytes.length }, createdAt: now });
+    }
+    const entry: ProjectSceneAsset = { id, title, kind, ...(tags ? { tags } : {}), license: "project building block (its files keep their own licences)", block: b.block, createdAt: now };
+    const changed = api.edit(`Library: save ${kind} "${title}"`, (p) => [...files, entry].reduce((q, x) => setProjectSceneAsset(q, x), p));
+    if (!changed) return fail("The asset could not be saved.");
+    return { ok: true, changed, text: JSON.stringify({ id, name: title, kind, replaced: !!existing, objects: b.block.objects?.map((o) => o.id), cameras: b.block.cameras?.map((c) => c.id), files: Object.keys(b.block.assets ?? {}), ...(files.length ? { importedFiles: files.map((f) => f.id) } : {}), next: `use_asset { clipId, asset: "${title}", at? } places it in any scene of this project.` }) };
+  }
+  // A file into the project library (models, characters, clips, textures, HDRIs).
+  const f = await resolveFile(a.file, true);
+  if (!f || typeof f !== "object" || "error" in (f as object)) return fail((f as { error?: string } | undefined)?.error ?? 'Give "file" { url } or { name, dataUrl }.');
+  const file = f as { name?: string; dataUrl?: string };
+  if (typeof file.name !== "string" || typeof file.dataUrl !== "string" || !file.dataUrl.startsWith("data:")) return fail('"file" must be { url } or { name, dataUrl }.');
+  const { bytes, mime } = dataUrlBytes(file.dataUrl);
+  const blobKey = `scene-library/${newId("ast")}`;
+  const entry: ProjectSceneAsset = {
+    id, title, kind, ...(tags ? { tags } : {}), license: typeof a.license === "string" ? a.license : "",
+    ...(typeof a.author === "string" ? { author: a.author } : {}), ...(typeof a.source === "string" ? { source: a.source } : {}),
+    file: { blobKey, name: file.name, mime, bytes: bytes.length }, ...(typeof a.clip === "string" ? { clip: a.clip } : {}), ...(typeof a.size === "number" ? { size: a.size } : {}), createdAt: now,
+  };
+  const why = projectAssetProblem(entry);
+  if (why) return fail(why);
+  await blobs.put(blobKey, new Blob([bytes], { type: mime }));
+  const changed = api.edit(`Library: ${title}`, (p) => setProjectSceneAsset(p, entry));
+  return { ok: true, changed, text: JSON.stringify({ id, name: title, kind, kb: Math.round(bytes.length / 1024), next: `use_asset { clipId, asset: "${id}" } uses it in any scene (the file is stored once).` }) };
 }

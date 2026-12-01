@@ -985,7 +985,9 @@ export function scenePageKey(doc: SceneDoc | undefined): string {
   if (hit !== undefined) return hit;
   const lights = doc.world && typeof doc.world === "object" ? doc.world.lights : undefined;
   const objects = (Array.isArray(doc.objects) ? doc.objects : []).map((o) => (o && typeof o === "object" ? [o.id, o.shape, o.size, o.model, o.script ?? null, o.character ? [o.character.rig ?? null, o.character.body ?? null] : null] : null));
-  const files = doc.files && typeof doc.files === "object" ? Object.entries(doc.files).map(([n, d]) => [n, typeof d === "string" ? `${d.length}:${hashText(d)}` : null]) : [];
+  // Scene Phase 6 (#361): a file filled in from an asset ref is known by its asset id (no need to hash megabytes).
+  const refs = doc.assets && typeof doc.assets === "object" ? doc.assets : {};
+  const files = doc.files && typeof doc.files === "object" ? Object.entries(doc.files).map(([n, d]) => [n, typeof d !== "string" ? null : typeof refs[n] === "string" ? `ref:${refs[n]}:${d.length}` : `${d.length}:${hashText(d)}`]) : [];
   // Scene Phase 1 (#350): which look parts the page builds (materials, post passes, fog type, sky, environment).
   const look = lookStructure(doc.world, doc.objects);
   const anims = doc.animations && typeof doc.animations === "object" ? doc.animations : null;

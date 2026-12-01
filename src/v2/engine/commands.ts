@@ -23,6 +23,7 @@ import * as clipVersion from "../domain/clipVersion";
 import * as tracking from "../domain/tracking";
 import { canMask, maskErrors, type ClipMask } from "../domain/mask";
 import { motionPathErrors, type MotionPath } from "../domain/motionPath";
+import { projectAssetProblem, removeProjectSceneAsset, setProjectSceneAsset, type ProjectSceneAsset } from "../domain/sceneAssets";
 import * as storyPaths from "../domain/storyPaths";
 import type { StoryPath } from "../domain/storyPaths";
 /** P38: throw when a "code:<assetId>" preset/kind names an asset of another role. */
@@ -984,3 +985,15 @@ export const switchPlugin = (id: string, lock: PluginLock, decls: Readonly<Recor
   label: `Switch plugin “${lock.name}” to ${lock.version}`,
   apply: (p) => switchPluginVersion(p, id, lock, decls),
 });
+
+/** Scene Phase 6 (#361): add or replace an entry of the project's 3D asset library. One undo step. */
+export const setSceneLibraryAsset = (asset: ProjectSceneAsset, label = `Library: ${asset.title}`): Command => ({
+  label,
+  apply: (p) => {
+    const why = projectAssetProblem(asset);
+    if (why) throw new Error(why);
+    return setProjectSceneAsset(p, asset);
+  },
+});
+/** Scene Phase 6 (#361): remove an entry of the project's 3D asset library (scenes that use it show what's missing). */
+export const removeSceneLibraryAsset = (id: string): Command => ({ label: "Remove from library", apply: (p) => removeProjectSceneAsset(p, id) });

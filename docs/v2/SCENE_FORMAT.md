@@ -54,6 +54,7 @@ This is close to the scene a new clip starts with (Code → **3D scene**).
 | `objects[]` | object | see below |
 | `events[]` | `{ at, obj, call, args, dur, ease }` | see below |
 | `files` | `{ "<name>": "data:…" }` | embedded files (P75): GLB models as data: URLs, stored in the scene asset's version like an HTML clip package; since P82 also Script objects' code (`data:text/javascript;charset=utf-8;base64,…`) |
+| `assets` | `{ "<name>": "<asset id>" }` | Phase 6 (#361): files by reference — a built-in CC0 asset or a project library asset, used by its name like an embedded file and loaded when the scene is drawn; see [Shared asset library](#shared-asset-library-scene-phase-6-361) |
 
 **Objects.** `id` (letters, digits, `_`, `-`; starts with a letter; `camera` is reserved), `shape` (`box` default,
 `sphere`, `cylinder`, `cone`, `torus`, `plane`), `size` (box `[w, h, d]` or one number; sphere radius; cylinder and
@@ -512,6 +513,79 @@ object props, `wind` in `set_scene_world`.
 in front of the street and fireflies fading in at dusk: [before](benchmark/phase5-before.jpg) (the Phase 4 shot) and
 [after](benchmark/phase5-after.jpg).
 
+## Shared asset library (Scene Phase 6, #361)
+
+Scenes **refer** to assets instead of embedding them. `assets` maps a file name to an asset id, and every field that
+names a file — `model`, a scatter's model, `animations[…].file`, `world.environment.file`, a terrain layer's
+`texture` — works with that name:
+
+```json
+{
+  "assets": { "tavern.glb": "tavern", "character-woman.glb": "character-woman", "anim-walk.glb": "anim-walk", "sky-dusk.hdr": "sky-dusk" },
+  "animations": { "anim-walk": { "file": "anim-walk.glb", "clip": "Walk_Loop", "stride": 1.3 } },
+  "world": { "environment": { "file": "sky-dusk.hdr" } },
+  "objects": [
+    { "id": "inn", "model": "tavern.glb", "size": 9, "position": [4, 0, -6] },
+    { "id": "ana", "model": "character-woman.glb", "size": 1.68, "character": { "walk": "anim-walk" } }
+  ]
+}
+```
+
+The player (`render/sceneAssetFiles.ts`) fills the files in before the scene is drawn — in preview, export, the
+Edit view and `review_scene` — loading each file once and only the ones the scene uses. The stored scene never holds
+them, so a scene with real assets stays a few kB. Embedded `files` keep working; a name in both uses the embedded
+file. Validation counts a ref as a file, warns about an unknown built-in id (with the closest one) and checks project
+ids (`my/…`, `polyhaven/…`) when the scene is drawn; `check_scene` sizes built-in models from the catalog before
+their file is loaded.
+
+**Built-in CC0 set** (`public/assets/scene/`, catalog `domain/sceneAssetCatalog.ts`, manifest and `CREDITS.md` next
+to the files; built by `scripts/scene-assets/build.mjs` from the source packs): about 21 MB in all, loaded only when a
+scene uses an asset (a typical shot loads 3–6 MB).
+
+| Kind | Assets | From (all CC0 1.0) |
+|---|---|---|
+| `model` | 6 houses assembled from modular walls and roofs (`house-cottage`, `house-timber`, `house-tall`, `house-wide`, `tavern`, `shop`), carts, market stalls, bench, stool, lantern post, fountain, banners, fences, hedges, windmill sails, water wheel, stairs, road tile, rocks, town trees | Kenney Fantasy Town Kit |
+| `model` | oaks, leafy and tall trees, pines, bushes, grass, flowers, mushrooms, rocks, logs, stump, lily pad, campfire, tent, signpost, pot, wheat, pumpkin, bridge, rail fence, obelisk | Kenney Nature Kit |
+| `character` | `character-woman` (villager), `character-man` (villager with a beard), `character-ranger` (hooded) — rigged (UE mannequin bones, `rig` auto), dressed | Quaternius Universal Base Characters + Modular Character Outfits – Fantasy |
+| `animation` | `anim-idle`, `anim-talk`, `anim-walk`, `anim-walk-formal`, `anim-jog`, `anim-sprint`, `anim-sit-down`, `anim-sit`, `anim-sit-talk`, `anim-stand-up`, `anim-interact`, `anim-pick-up`, `anim-dance`, `anim-crouch`, `anim-kneel-work`, `anim-hit`, `anim-cast`, `anim-jump` (one clip per skeleton-only GLB; walking clips carry their stride) | Quaternius Universal Animation Library |
+| `hdri` | `sky-day`, `sky-sunset`, `sky-dusk`, `sky-night` (1K .hdr) | Poly Haven |
+| `texture` | `tex-grass`, `tex-cobblestone`, `tex-dirt`, `tex-rock`, `tex-forest-floor`, `tex-snow` (1K diffuse) | Poly Haven |
+
+Clips play on any character (the built-in mannequin, VRM, the built-in characters, Mixamo rigs): they are retargeted
+like Phase 2 library clips. A clip's name in the scene's library is its id (`anim-walk`), so it never hides a
+built-in clip.
+
+**Project library** (`Project.sceneLibrary`, optional within schema 3.1): entries `{ id, title, kind, tags?, style?,
+license, author?, source?, pack?, file?: { blobKey, name, mime, bytes }, size?, bounds?, clip?, block?, createdAt? }`.
+File kinds (`model`, `character`, `animation`, `texture`, `hdri`) are one blob each, stored once for every scene of
+the project, carried once by project export and kept by the blob GC. **Building blocks** — `character` (one object
+with its model, body and clips), `location` (set pieces and world pieces, positions relative to their centre, plus the
+wind) and `rig` (a camera with its moves) — are saved under a name and placed in any scene by id or by that name
+("Ana", "the tavern"); their objects get free ids (a character takes its name as id), renamed ids and files are
+followed, and `at` moves them. Embedded files of a saved block go to the library once and the block refers to them.
+Ids: built-in ids are plain, project ids start with `my/` (imports and blocks) or `polyhaven/` (fetched on demand).
+
+**Poly Haven on demand**: `search_assets` with source `polyhaven` searches its HDRIs and textures through its open API;
+using one (`use_asset "polyhaven/<id>"`, or the browser's Poly Haven tab) downloads it at 1K into the project library
+with its licence and author.
+
+**Editor**: Scene › **World** › Asset library (desktop panel and phone sheet): search, kind filters (models,
+characters, clips, skies, textures, saved blocks), where (everywhere, built-in, this project, Poly Haven), thumbnails;
+Add (models, characters, clips), Scatter (models), Sky (HDRIs), Place (blocks); the scene's refs with credits; Save
+character / location / camera rig to the project library; Import into the project library (GLB, VRM, clip, texture,
+HDRI) with licence and credit. The Phase 5 starter pack and per-scene embedding stay below it.
+**Agent**: `search_assets` (compact: id, title, kind, tags, kB), `use_asset` (one asset or block by id or name; also
+in `apply_scene_edits`), `save_asset` (a block from a scene, a file import with its licence, or removal);
+`stage_scene` takes asset ids for `model` set pieces and characters (`model`, or `use` for a saved character) and
+places saved locations, and `build_world` scatters asset ids.
+
+**Benchmark.** The shot rebuilt from the built-in set — Kenney houses and a tavern, lantern post and bench, Fantasy Town
+pines and Nature Kit oaks, grass and flowers, a Quaternius villager walking with library clips and a bearded villager on the bench,
+a Poly Haven dusk sky for reflections: [before](benchmark/phase6-before.jpg) (the Phase 5 shot) and
+[after](benchmark/phase6-after.jpg); the scene is 8 kB of JSON (Phase 5: 167 kB with embedded starter models). A second
+scene reuses "Ana" and "the village" by name without copying a file: [reuse](benchmark/phase6-reuse.jpg)
+(`src/v2/domain/__fixtures__/benchmarkAssets.ts`).
+
 ## Validation
 
 `validateScene` reports errors and warnings with JSON paths (`events[3].args.value: must be [x, y, z] numbers.`):
@@ -661,6 +735,8 @@ the schemas) and AI guide RULE 79:
 | `set_scene_animation` (Phase 2) | The animation library: `name`, `file` (`{ url }` or `{ name, dataUrl }`, a .glb) adds or replaces a clip; `clip`, `stride`, `length`, `loop`, `mask`, `rig`; `remove: true` deletes it (refused while an event still uses it). Characters come from `add_scene_object` with `props: { character: {} }` (mannequin) or a `.vrm` / humanoid `.glb` `file`; their calls are ordinary events. |
 | `stage_scene`, `block_action`, `set_mood`, `apply_scene_preset` (Phase 4) | Semantic edits (see [AI cooperation loop](#ai-cooperation-loop-scene-phase-4-353)); they also run inside `apply_scene_edits`. |
 | `list_scene_presets`, `check_scene`, `review_scene`, `draft_scene_from_shot` (Phase 4) | Presets as JSON; the automatic checks; rendered stills as a contact sheet with the checks; a first-draft scene for a storyboard shot (keeps the user's edits on regenerate). |
+| `build_world`, `list_scene_library`, `set_scene_library` (Phase 5) | World pieces from recipes and wind; the starter pack and a scene's embedded files with their licence (see [World building](#world-building-scene-phase-5-354)). |
+| `search_assets`, `use_asset`, `save_asset` (Phase 6) | Search the built-in CC0 set, the project library and Poly Haven; put an asset or a saved character / location / rig into a scene by id or name (a ref, nothing copied); save building blocks and import files into the project library (see [Shared asset library](#shared-asset-library-scene-phase-6-361)). |
 | `apply_scene_edits` (P79) | A list of the edits above (`{ tool, …its fields }`, at most 200) applied in order as **one** undo step and one save. All or nothing: if one is refused nothing changes and the error names it (`edits[2] (add_scene_event): …`). |
 
 Every edit is checked with the validator: one that would add an error is refused and changes nothing, and the message

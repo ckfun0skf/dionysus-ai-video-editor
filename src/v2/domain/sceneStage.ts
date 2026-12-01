@@ -24,6 +24,7 @@ import {
 import { addSceneCamera, freeObjectId, roundSec, setSceneShots, updateSceneCamera } from "./sceneEdit";
 import { terrainAt, worldKindOf } from "./sceneWorld";
 import { glbSizeOfDataUrl } from "./glb";
+import { addAssetRef, assetRefBounds, findSceneAsset, isAssetRefValue, sceneFileTable, useSceneBlock, type SceneLibraryStore } from "./sceneAssets";
 import { addWorldPiece, worldRecipe, WORLD_RECIPES } from "./sceneWorldEdit";
 import { focalToFov, framePose, SHOT_ANGLES, SHOT_HEIGHTS, SHOT_SIZES, type SceneShotAngle, type SceneShotHeight, type SceneShotSize } from "./sceneCamera";
 import { floorPath, walkProfile } from "./sceneCharacter";
@@ -395,7 +396,7 @@ export type StageSpot = (typeof STAGE_SPOTS)[number];
 export type StageSide = "left" | "right" | "front" | "back";
 export type StagePlace = Vec3 | StageSpot | { near: string; side?: StageSide; distance?: number } | { x?: number; z?: number };
 export interface StageSetPiece { id?: string; kind: string; name?: string; at?: StagePlace; facing?: number | string; size?: number | number[]; color?: string; model?: string; /** Scene Phase 5 world kinds: the model to scatter (starter id or file), its fields and seed. */ asset?: string; spec?: Record<string, unknown>; seed?: number }
-export interface StageCharacter { id?: string; name?: string; at?: StagePlace; facing?: number | string; body?: Record<string, unknown>; model?: string; height?: number }
+export interface StageCharacter { id?: string; name?: string; at?: StagePlace; facing?: number | string; body?: Record<string, unknown>; /** A file, or (Scene Phase 6) a character asset id. */ model?: string; height?: number; /** Scene Phase 6: a saved character by name or id ("Ana"). */ use?: string }
 export interface StageCamera { id?: string; name?: string; subject?: string; shot?: SceneShotSize; angle?: SceneShotAngle; height?: SceneShotHeight; focalLength?: number; at?: number }
 export interface StageBrief {
   name?: string; durationSec?: number;
@@ -423,7 +424,8 @@ export function shapeExtent(o: SceneObject, files?: SceneDoc["files"]): { half: 
     const s = num(o.size) ? o.size : 1.6;
     // Scene Phase 5 (#354): the model's own proportions (fitted so its largest side is size) when its GLB is readable.
     const url = files && typeof files[o.model] === "string" ? files[o.model] : undefined;
-    const g = url && num(o.size) ? glbSizeOfDataUrl(url) : undefined;
+    // Scene Phase 6 (#361): a built-in asset ref has its size in the catalog (before the file is loaded).
+    const g = url && num(o.size) ? (isAssetRefValue(url) ? assetRefBounds(url) : glbSizeOfDataUrl(url)) : undefined;
     if (g) { const k = s / Math.max(g[0], g[1], g[2], 1e-6); return { half: [g[0] * k / 2, g[1] * k / 2, g[2] * k / 2], cy: g[1] * k / 2 }; }
     return { half: [s / 2, s / 2, s / 2], cy: s / 2 };
   }
@@ -478,7 +480,7 @@ function footOf(o: SceneObject, files?: SceneDoc["files"]): Foot | undefined {
 /** Group footprints of multi-part pieces ("house" + "house-roof") by the base id. */
 function feetOf(doc: SceneDoc): Foot[] {
   const out: Foot[] = [];
-  for (const o of objectsOf(doc)) { const f = footOf(o, doc.files); if (f) out.push(f); }
+  for (const o of objectsOf(doc)) { const f = footOf(o, sceneFileTable(doc)); if (f) out.push(f); }
   return out;
 }
 
@@ -546,7 +548,7 @@ export interface StageReport { added: string[]; kept: string[]; cameras: string[
  * stage_scene: place a brief's set pieces, characters and cameras, and set its mood. Objects whose id already exists
  * are kept as they are (reported in `kept`) unless `replace` is true, so re-staging never undoes the user's moves.
  */
-export function stageScene(doc: SceneDoc, brief: StageBrief, opts: { replace?: boolean } = {}): { doc: SceneDoc; report: StageReport } | { error: string } {
+export function stageScene(doc: SceneDoc, brief: StageBrief, opts: { replace?: boolean; /** Scene Phase 6: the project library (asset ids and building blocks by name). */ lib?: SceneLibraryStore } = {}): { doc: SceneDoc; report: StageReport } | { error: string } {
   if (!isPlain(brief)) return { error: '"brief" must be an object { name?, durationSec?, stage?, style?, mood?, set?, characters?, cameras? }.' };
   const W = num(brief.stage?.width) && brief.stage!.width! > 2 ? brief.stage!.width! : 12, Dp = num(brief.stage?.depth) && brief.stage!.depth! > 2 ? brief.stage!.depth! : 8;
   const style = brief.style ?? "toon";
@@ -575,13 +577,30 @@ export function stageScene(doc: SceneDoc, brief: StageBrief, opts: { replace?: b
   const order = [...pieces.filter(({ p }) => isPlain(p) && SET_PIECES[setPieceKind(String(p.kind)) ?? ""]?.flat), ...pieces.filter(({ p }) => !(isPlain(p) && SET_PIECES[setPieceKind(String(p.kind)) ?? ""]?.flat))];
   const deferred = order.filter(({ p }) => isPlain(p) && SET_PIECES[setPieceKind(String(p.kind)) ?? ""]?.attach);
   let n = 0;
-  for (const { p, i } of [...order.filter((x) => !deferred.includes(x)), ...deferred]) {
+  for (const { p: p0, i } of [...order.filter((x) => !deferred.includes(x)), ...deferred]) {
     if (worldSet.some((w) => w.i === i)) continue;
+    let p = p0;
     if (!isPlain(p) || typeof p.kind !== "string") return { error: `set[${i}]: give "kind" (${Object.keys(SET_PIECES).join(", ")}, a shape ${["box", "sphere", "cylinder", "cone", "torus"].join(" | ")}, or "model" with "model": a file in the scene).` };
     const kindId = setPieceKind(p.kind);
     const shape = (["box", "sphere", "cylinder", "cone", "torus"] as string[]).includes(p.kind) ? p.kind as SceneShape : undefined;
     if (!kindId && !shape && p.kind !== "model") return { error: `set[${i}]: unknown kind "${p.kind}". Kinds: ${Object.keys(SET_PIECES).join(", ")}; world: ${WORLD_RECIPES.join(", ")}; shapes box, sphere, cylinder, cone, torus; or "model".` };
-    if (p.kind === "model" && !(typeof p.model === "string" && isObj(d.files) && typeof d.files[p.model] === "string")) return { error: `set[${i}]: "model" must name a file in the scene. Files: ${Object.keys(d.files ?? {}).join(", ") || "none (add one with add_scene_object file first)"}.` };
+    // Scene Phase 6 (#361): "model" may be an asset id (built-in or project library): it becomes an asset ref.
+    if (p.kind === "model" && typeof p.model === "string" && typeof sceneFileTable(d)[p.model] !== "string") {
+      const a = findSceneAsset(p.model, opts.lib);
+      // A saved location ("the tavern") is placed whole.
+      if (a?.block && a.kind === "location") {
+        const at = place(d, p.at as StagePlace | undefined, [2, 2], W, Dp, n++, {});
+        const r = useSceneBlock(d, a, { at: [at.error ? 0 : at.x, at.error ? 0 : at.z], ...(typeof p.id === "string" && p.id ? { prefix: `${p.id}-` } : {}) });
+        if ("error" in r) return { error: `set[${i}]: ${r.error}` };
+        d = r.doc; report.added.push(...r.ids); report.notes.push(`set[${i}]: placed "${a.title}" (${r.ids.length} objects).`, ...r.notes);
+        continue;
+      }
+      if (a && (a.kind === "model") && !a.block) {
+        const r = addAssetRef(d, a); d = r.doc;
+        p = { ...p, model: r.file, ...(num(p.size) ? {} : { size: a.size ?? 1.6 }) };
+      }
+    }
+    if (p.kind === "model" && !(typeof p.model === "string" && typeof sceneFileTable(d)[p.model] === "string")) return { error: `set[${i}]: "model" must name a file in the scene or a model asset id (search_assets kind "model"). Files: ${Object.keys(sceneFileTable(d)).join(", ") || "none"}.` };
     const id = typeof p.id === "string" && p.id ? p.id : freeObjectId(d, kindId ?? shape ?? (p.model ? String(p.model).replace(/\.(glb|vrm)$/i, "") : "model"));
     if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(id) || id === SCENE_CAMERA) return { error: `set[${i}]: "id" must start with a letter (letters, digits, - and _), not "camera".` };
     if (has(id)) { if (!opts.replace) { report.kept.push(id); continue; } drop(id); }
@@ -646,7 +665,21 @@ export function stageScene(doc: SceneDoc, brief: StageBrief, opts: { replace?: b
       ...(typeof c.model === "string" ? { model: c.model, size: h } : {}),
       ...(style === "toon" ? { material: { type: "toon", steps: 3, outline: { width: 0.008 }, rim: { color: "#ffd0a0", strength: 0.25, power: 4 } } } : {}),
     };
-    if (typeof c.model === "string" && !(isObj(d.files) && typeof d.files[c.model] === "string")) { report.notes.push(`characters[${i}] (${id}): no file "${c.model}" in the scene; it is the built-in mannequin.`); delete o.model; delete o.size; }
+    // Scene Phase 6 (#361): "model" may be a character asset id, or "use" a saved character ("Ana").
+    const want = typeof c.use === "string" ? c.use : typeof c.model === "string" && typeof sceneFileTable(d)[c.model] !== "string" ? c.model : undefined;
+    const asset = want ? findSceneAsset(want, opts.lib) : undefined;
+    if (asset?.block && asset.kind === "character") {
+      // Without an id the character takes the saved name ("Ana" → "ana").
+      const r = useSceneBlock(d, asset, { ...(typeof c.id === "string" && c.id ? { id: c.id } : {}), at: [o.position![0], o.position![2]], ...(c.name ? { name: c.name } : {}) });
+      if ("error" in r) { report.notes.push(`characters[${i}]: ${r.error}`); return; }
+      d = r.doc;
+      const placed = r.ids[0];
+      if (placed && yaw) d = { ...d, objects: objectsOf(d).map((x) => (x.id === placed ? { ...x, rotation: [0, r3(yaw), 0] as Vec3 } : x)) };
+      report.added.push(...r.ids); report.notes.push(...r.notes);
+      return;
+    }
+    if (asset && asset.kind === "character" && !asset.block) { const r = addAssetRef(d, asset); d = r.doc; o.model = r.file; o.size = num(c.height) && c.height > 0.3 ? c.height : asset.size ?? h; delete (o.character as Record<string, unknown>).body; }
+    else if (want) { report.notes.push(`characters[${i}] (${id}): no file or character asset "${want}"; it is the built-in mannequin.`); delete o.model; delete o.size; }
     d = { ...d, objects: [...objectsOf(d), o] };
     report.added.push(id);
   });
@@ -674,7 +707,7 @@ export function stageScene(doc: SceneDoc, brief: StageBrief, opts: { replace?: b
       const s = objectsOf(d).find((o) => o.id === c.subject);
       if (!s) return { error: `cameras[${i}].subject: no object "${c.subject}". Objects: ${objectsOf(d).map((o) => o.id).join(", ")}.` };
       const p = isVec3(s.position) ? s.position : [0, 0, 0] as Vec3;
-      const ext = shapeExtent(s, d.files), hgt = isCharacterObj(s) ? characterHeight(s) : ext ? ext.half[1] * 2 : 1;
+      const ext = shapeExtent(s, sceneFileTable(d)), hgt = isCharacterObj(s) ? characterHeight(s) : ext ? ext.half[1] * 2 : 1;
       const base: Vec3 = isCharacterObj(s) || typeof s.model === "string" ? p : [p[0], p[1] - (ext?.half[1] ?? 0), p[2]];
       pose = framePose(base, hgt, isVec3(s.rotation) ? s.rotation[1] : 0, fov, c.shot ?? "medium", c.angle ?? "front", c.height ?? "eye");
     } else pose = wideView(d, fov);
@@ -873,7 +906,7 @@ function approachPoint(doc: SceneDoc, from: Vec3, target: string | Vec3, t: numb
   const st = stateAt(doc, t);
   const o = objectsOf(doc).find((x) => x.id === target), s = st.objects.find((x) => x.id === target);
   if (!o || !s) return undefined;
-  const box = objectBox(o, s, doc.files);
+  const box = objectBox(o, s, sceneFileTable(doc));
   const c: [number, number] = box ? [(box.min[0] + box.max[0]) / 2, (box.min[2] + box.max[2]) / 2] : [s.position[0], s.position[2]];
   const hx = box ? (box.max[0] - box.min[0]) / 2 : 0.3, hz = box ? (box.max[2] - box.min[2]) / 2 : 0.3;
   const gap = isCharacterObj(o) ? 0.6 : 0.45;
@@ -1095,7 +1128,7 @@ export function checkScene(doc: SceneDoc, opts: { times?: number[]; aspect?: num
       const o = byId.get(s.id);
       if (!o || !s.visible || s.opacity <= 0.02 || s.held) continue;
       if (o.shape === "plane" && !o.model && !isCharacterObj(o)) continue;
-      const b = objectBox(o, s, doc.files);
+      const b = objectBox(o, s, sceneFileTable(doc));
       if (b) boxes.push({ id: s.id, o, ...b });
     }
     // Overlaps
