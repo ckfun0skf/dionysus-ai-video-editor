@@ -4,16 +4,17 @@
  * `world.style` names a preset ("anime", "painterly", "arcane", "storybook", "diorama") that sets the materials,
  * outlines, rim light, cel / face shading, grading, post-processing (god rays, brush strokes, paper, tilt-shift),
  * shadow filter, lamp halos, water shoreline and scatter sway together. An object's `style` picks another preset for
- * that object (its materials) or "none" to keep the plain look; anything the scene sets itself wins over the preset
- * (an object's `material`, a field of `world.post`, a light's `shadow.radius` or `halo`, a water's `shore`, a
- * scatter's `fullSway`), merged field by field.
+ * that object (its materials) or "none" to keep exactly its own material. The preset's shading replaces the objects'
+ * (they keep their glow, roughness, metalness and an unlit / keep type: `mergeMaterial`); its grading combines with
+ * the scene's own (`mergePost`); a light's `shadow.radius` or `halo`, a water's `shore` and a scatter's `fullSway`
+ * the scene sets win.
  *
  * `styledDoc(doc)` returns the document with the preset filled in — the same object when nothing has a style, so
  * older scenes are untouched. The evaluator (`stateAt`) and the scene pages draw the styled document; the stored scene
  * keeps only the word, so changing the preset later restyles everything.
  */
 import type { SceneDoc, SceneObject } from "./scene";
-import type { SceneMaterial, SceneMaterialType, ScenePost, SceneShadowType } from "./sceneLook";
+import type { SceneMaterial, ScenePost, SceneShadowType } from "./sceneLook";
 
 export const SCENE_STYLES = ["anime", "painterly", "arcane", "storybook", "diorama"] as const;
 export type SceneStyleName = (typeof SCENE_STYLES)[number];
@@ -118,29 +119,49 @@ export const isSceneStyle = (v: unknown): v is SceneStyleName => typeof v === "s
 // ------------------------------------------------------------------------------------------------ merging
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const STYLE_LIST = SCENE_STYLES.map((s) => `"${s}"`).join(", ");
 
-/** Preset material under the object's own (a name sets the type; an object's fields win; outline / rim merge). */
+/** The material fields an object keeps under a preset: what it is (glow, gloss, metal), not how it is drawn. */
+export const STYLE_KEEPS = ["emissive", "emissiveIntensity", "roughness", "metalness"] as const;
+/**
+ * The preset's shading with the object's own content kept: its glow (emissive), roughness and metalness, and an
+ * "unlit" or "keep" type (a sign, a sky dome, a script's own look). The preset's shading style (type, bands, outline,
+ * rim, cel fields, grain, flat) replaces the object's, so a template's toon house look restyles too; to shade one
+ * object differently, give it its own `style` (another preset, or "none" for exactly its own material).
+ */
 export function mergeMaterial(preset: SceneMaterial, own: unknown): SceneMaterial {
-  if (typeof own === "string") return { ...preset, type: own as SceneMaterialType };
-  if (!isObj(own)) return { ...preset };
-  const out: Record<string, unknown> = { ...preset, ...own };
-  for (const k of ["outline", "rim"] as const) {
-    const p = preset[k], o = own[k];
-    if (isObj(o) && isObj(p)) out[k] = { ...p, ...o };
-    else if (o === true && p !== undefined) out[k] = p;
-  }
+  const out: Record<string, unknown> = { ...preset };
+  if (typeof own === "string") { if (own === "unlit" || own === "keep") out.type = own; return out as SceneMaterial; }
+  if (!isObj(own)) return out as SceneMaterial;
+  for (const k of STYLE_KEEPS) if (own[k] !== undefined) out[k] = own[k];
+  if (own.type === "unlit" || own.type === "keep") out.type = own.type;
   return out as SceneMaterial;
 }
 
-/** Preset post under the scene's own: fields of the scene win; effect objects merge; `false` turns an effect off. */
+const v3 = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === "number" && Number.isFinite(x));
+const clampN = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
+/**
+ * The preset's post combined with the scene's own (a template's mood, film_shot's light fixes): exposure, depth of
+ * field and SSAO stay the scene's; contrast, saturation, gamma and gain multiply; lift adds; vignette and grain take
+ * the larger; tone mapping, anti-aliasing and bloom are the preset's; god rays, brush strokes, paper and tilt-shift
+ * are the scene's when it sets them (false turns god rays off), else the preset's.
+ */
 export function mergePost(preset: ScenePost, own: unknown): ScenePost {
-  if (!isObj(own)) return structuredClone(preset);
-  const out: Record<string, unknown> = { ...structuredClone(preset), ...own };
-  for (const k of ["bloom", "dof", "ssao", "godRays"] as const) {
-    const p = (preset as Record<string, unknown>)[k], o = own[k];
-    if (isObj(o) && isObj(p)) out[k] = { ...p, ...o };
-    else if (o === true && p !== undefined) out[k] = p;
-  }
+  const P = structuredClone(preset) as Record<string, unknown>;
+  if (!isObj(own)) return P as ScenePost;
+  const out: Record<string, unknown> = { ...own, ...P };
+  const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  if (num(own.exposure)) out.exposure = own.exposure;
+  for (const [k, lo, hi] of [["contrast", 0, 3], ["saturation", 0, 3]] as const) if (num(own[k])) out[k] = r4(clampN(own[k] * (num(P[k]) ? P[k] : 1), lo, hi));
+  for (const [k, lo, hi] of [["gamma", 0.1, 5], ["gain", 0, 4]] as const) if (v3(own[k])) { const p = v3(P[k]) ? P[k] : [1, 1, 1]; out[k] = own[k].map((x, i) => r4(clampN(x * p[i], lo, hi))); }
+  if (v3(own.lift)) { const p = v3(P.lift) ? P.lift : [0, 0, 0]; out.lift = own.lift.map((x, i) => r4(clampN(x + p[i], -1, 1))); }
+  for (const k of ["vignette", "grain"] as const) if (num(own[k])) out[k] = Math.max(own[k], num(P[k]) ? P[k] : 0);
+  for (const k of ["dof", "ssao"] as const) { if (own[k] !== undefined) out[k] = own[k]; }
+  for (const k of ["paint", "paper", "tiltShift"] as const) if (num(own[k])) out[k] = own[k];
+  if (own.godRays === false) delete out.godRays;
+  else if (isObj(own.godRays)) out.godRays = { ...(isObj(P.godRays) ? P.godRays : {}), ...own.godRays };
+  else if (own.godRays === true && P.godRays === undefined) out.godRays = true;
   return out as ScenePost;
 }
 
@@ -203,10 +224,19 @@ export function styledDoc(doc: SceneDoc): SceneDoc {
   return out;
 }
 
+/** Set (a name or a word for one) or remove (null / "none") the scene's style preset. */
+export function setSceneStyle(doc: SceneDoc, style: unknown): { doc: SceneDoc } | { error: string } {
+  const world = { ...(isObj(doc.world) ? doc.world : {}) };
+  if (style === null || style === "none") { delete world.style; return { doc: { ...doc, world } }; }
+  const name = styleNameOf(style);
+  if (!name) return { error: `"style" must be one of ${STYLE_LIST} (or a word for one, like "anime cel", "BotW-like", "low-poly diorama"), or null.` };
+  world.style = name;
+  return { doc: { ...doc, world } };
+}
+
 // ------------------------------------------------------------------------------------------------ checks
 
 type Report = (path: string, message: string) => void;
-const STYLE_LIST = SCENE_STYLES.map((s) => `"${s}"`).join(", ");
 
 /** Problems with world.style and objects' style. */
 export function validateStyles(raw: Record<string, unknown>, err: Report, warn: Report) {
