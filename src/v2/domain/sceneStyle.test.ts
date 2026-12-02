@@ -179,7 +179,7 @@ describe("Scene Phase 10: style presets", () => {
     expect(data.w).toMatchObject({ shore: 0.6 });
     expect(data.s).toMatchObject({ simplify: 20, detail: 8, fullSway: true, lod: 0 });
     const plain = sceneWorldData({ ...ok, objects: [{ id: "w", water: { size: 4 } }] })!;
-    expect(Object.keys(plain.w)).not.toContain("shore");
+    expect(Object.keys(plain.w as object)).not.toContain("shore");
   });
 
   it("templates, film_shot and the mood words take a style", () => {
