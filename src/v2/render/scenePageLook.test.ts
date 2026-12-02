@@ -47,3 +47,30 @@ describe("Scene Phase 1 (#350): the scene pages", () => {
     expect(sceneEditPageKey({ ...d, world: { ...d.world, lights: lights.map((l, i) => (i === 1 ? { ...l, shadow: undefined } : l)) } })).not.toBe(e);
   });
 });
+
+describe("Scene Phase 10 (#365): styled scene pages", () => {
+  const styled = (style: string): SceneDoc => ({ ...BENCHMARK_SHOT, world: { ...BENCHMARK_SHOT.world, style: style as never } });
+  it("every preset's page (and Edit view) compiles, draws the styled document and builds only the passes it declares", () => {
+    for (const s of ["anime", "painterly", "arcane", "storybook", "diorama"]) {
+      const html = scenePage(styled(s));
+      expect(() => compiles(html), s).not.toThrow();
+      expect(() => compiles(sceneEditPage(styled(s))), s).not.toThrow();
+      const embedded = JSON.parse(html.split('id="dionysus-scene">')[1].split("</script>")[0]);
+      expect(embedded.world.shadows.type, s).toBeDefined();
+      expect(embedded.world.post.toneMapping, s).toBe("aces");
+      expect(moduleOf(html), s).not.toMatch(/Math\.random\(|Date\.now\(|performance\.now\(/);
+    }
+    expect(JSON.parse(scenePage(styled("painterly")).split('id="dionysus-scene">')[1].split("</script>")[0]).world.post.paint).toBe(0.6);
+  });
+
+  it("the page key changes with the style; an unstyled scene keeps its old key and page", () => {
+    const k = scenePageKey(BENCHMARK_SHOT);
+    expect(scenePageKey(structuredClone(BENCHMARK_SHOT))).toBe(k);
+    expect(scenePageKey(styled("anime"))).not.toBe(k);
+    expect(scenePageKey(styled("anime"))).not.toBe(scenePageKey(styled("painterly")));
+    // The old page embeds exactly the document (no style fields filled in).
+    const embedded = JSON.parse(scenePage(BENCHMARK_SHOT).split('id="dionysus-scene">')[1].split("</script>")[0]);
+    const { files: _f, ...rest } = BENCHMARK_SHOT;
+    expect(embedded).toEqual(JSON.parse(JSON.stringify(rest)));
+  });
+});

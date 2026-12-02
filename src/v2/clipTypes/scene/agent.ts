@@ -176,7 +176,7 @@ async function createClips(api: ClipAgentApi, blobs: NonNullable<ClipAgentApi["b
 function templateFromInput(a: Record<string, unknown>, api: ClipAgentApi): { doc: SceneDoc; report: TemplateReport } | { error: string } {
   if (typeof a.template !== "string" || !a.template) return { error: `Give "template": ${sceneTemplateList(api.project().sceneLibrary).map((t) => t.id).join(", ")} (list_scene_templates).` };
   const o: Record<string, unknown> = {};
-  for (const k of ["name", "durationSec", "timeOfDay", "timeTo", "palette", "post", "characters", "blocking", "seed"]) if (a[k] !== undefined) o[k] = a[k];
+  for (const k of ["name", "durationSec", "timeOfDay", "timeTo", "palette", "post", "characters", "blocking", "seed", "style"]) if (a[k] !== undefined) o[k] = a[k];
   const bad = templateOverridesProblem(o);
   if (bad) return { error: bad };
   return sceneFromTemplate(a.template, o as TemplateOverrides, api.project().sceneLibrary);
@@ -271,7 +271,7 @@ function shotResult(r: FilmShotReport, light: { fixed: string[]; open: SceneChec
 }
 
 /** The film_shot input from a tool call. */
-const SHOT_KEYS = ["template", "scene", "characters", "action", "camera", "mood", "durationSec", "subject", "seed", "name"] as const;
+const SHOT_KEYS = ["template", "scene", "characters", "action", "camera", "mood", "durationSec", "subject", "seed", "name", "style"] as const;
 function shotInput(a: Record<string, unknown>): FilmShotInput {
   const o: Record<string, unknown> = {};
   for (const k of SHOT_KEYS) if (a[k] !== undefined) o[k] = a[k];
@@ -395,7 +395,7 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
   if (name === "list_scene_templates") {
     return { ok: true, changed: false, text: out({
       templates: sceneTemplateList(api.project().sceneLibrary).map((t) => ({ id: t.id, title: t.title, ...(t.from === "project" ? { from: "project" } : {}), roles: t.roles, cameras: t.cameras, ...(a.full === true ? { description: t.description, tags: t.tags } : {}) })),
-      overrides: { timeOfDay: TIMES, timeTo: "a later time of day (the light changes over the clip)", palette: PALETTES, post: POSTS, characters: "names or { id?, name?, asset? (character asset id or \"mannequin\"), use? (a saved character) } filling the roles in order", blocking: "block_action text", durationSec: "seconds", seed: "re-seeds scatters" },
+      overrides: { timeOfDay: TIMES, timeTo: "a later time of day (the light changes over the clip)", palette: PALETTES, post: POSTS, characters: "names or { id?, name?, asset? (character asset id or \"mannequin\"), use? (a saved character) } filling the roles in order", blocking: "block_action text", durationSec: "seconds", seed: "re-seeds scatters", style: "a style preset: anime | painterly | arcane | storybook | diorama" },
       next: "use_template { template, …overrides } makes the clip (or replaces clipId's scene).",
     }) };
   }

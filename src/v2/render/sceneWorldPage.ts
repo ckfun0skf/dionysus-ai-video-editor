@@ -93,8 +93,9 @@ async function loadWorld(ctx) {
 }
 // ---- scatter
 // Wind sway: a vertex patch after the instance matrix (so the sway is along the world wind), growing with height.
-function swayMaterial(m, height) {
-  const u = { uWT: { value: 0 }, uWS: { value: 0 }, uWD: { value: new THREE.Vector2(1, 0) }, uWH: { value: Math.max(0.05, height) } };
+// Scene Phase 10 (#365): "shared" reuses another material's sway uniforms (its shadow and outline move with it).
+function swayMaterial(m, height, shared) {
+  const u = shared || { uWT: { value: 0 }, uWS: { value: 0 }, uWD: { value: new THREE.Vector2(1, 0) }, uWH: { value: Math.max(0.05, height) } };
   patchShader(m, "dionysus-sway", (sh) => {
     Object.assign(sh.uniforms, u);
     sh.vertexShader = "uniform float uWT; uniform float uWS; uniform vec2 uWD; uniform float uWH;\n" + sh.vertexShader.replace("#include <project_vertex>", [
@@ -129,9 +130,14 @@ function buildScatter(o, d, sources) {
   for (const s of sources) { s.geometry.computeBoundingBox(); height = Math.max(height, s.geometry.boundingBox.max.y); }
   const mats = [], sway = [], chunks = [];
   const col = new THREE.Color();
+  // Scene Phase 10 (#365): outlines and swaying shadows with fullSway; simple far meshes with lod.simplify.
+  const spec = matSpec(o), outlineSpec = d.fullSway && spec && spec.outline ? spec.outline : null;
   for (const s of sources) {
     const m = s.material;
-    if (d.wind > 0) sway.push(swayMaterial(m, height));
+    const su = d.wind > 0 ? swayMaterial(m, height) : null;
+    if (su) sway.push(su);
+    const depthMats = su && d.fullSway && shadows ? swayDepth(su, height) : null;
+    if (d.simplify > 0 && s.simple === undefined) { try { s.simple = simplifyGeometry(s.geometry, d.detail || 6); } catch (err) { console.error(o.id, err); s.simple = null; } }
     mats.push({ m, opacity: m.opacity, transparent: m.transparent });
     for (const list of cells.values()) {
       const im = new THREE.InstancedMesh(s.geometry, m, list.length);
@@ -149,7 +155,9 @@ function buildScatter(o, d, sources) {
       // The sway moves vertices outside the static bounds a little: grow the sphere so culling never clips a copy.
       if (im.boundingSphere) im.boundingSphere.radius += height * 0.5 * (d.wind || 0);
       if (shadows) { im.castShadow = true; im.receiveShadow = true; }
+      if (depthMats) { im.customDepthMaterial = depthMats.depth; im.customDistanceMaterial = depthMats.distance; }
       node.add(im); chunks.push(im);
+      if (s.simple || outlineSpec) scatterExtras(node, im, s, d, su, height, outlineSpec);
     }
   }
   return { node, tint: false, mats, scatter: { d, sway, chunks } };
@@ -195,9 +203,11 @@ function updateScatter(n) {
   // Distance culling: only in the clip's own view (the Edit view shows everything).
   const cam = worldFrame.cam;
   for (const im of x.chunks) {
-    if (!(x.d.lod > 0) || !cam || !im.boundingSphere) { im.visible = true; continue; }
+    if (!(x.d.lod > 0 || x.d.simplify > 0) || !cam || !im.boundingSphere) { im.visible = true; scatterLod(x, im, 0); continue; }
     ptmp.copy(im.boundingSphere.center).applyMatrix4(im.matrixWorld);
-    im.visible = ptmp.distanceTo(cam.position) - im.boundingSphere.radius < x.d.lod;
+    const dist = ptmp.distanceTo(cam.position) - im.boundingSphere.radius;
+    im.visible = !(x.d.lod > 0) || dist < x.d.lod;
+    scatterLod(x, im, dist);
   }
 }
 // ---- water
@@ -240,6 +250,19 @@ const WATER_FS = [
   "  #include <tonemapping_fragment>", "  #include <colorspace_fragment>", "  #include <fog_fragment>",
   "}",
 ].join("\n");
+const WATER_VS_SHORE = WATER_VS.replace("attribute vec2 wuv;", "attribute vec2 wuv; varying float vViewZ;").replace("gl_Position = projectionMatrix * mvPosition;", "gl_Position = projectionMatrix * mvPosition; vViewZ = mvPosition.z;");
+const WATER_FS_SHORE = WATER_FS.replace("#include <fog_pars_fragment>", "#include <fog_pars_fragment>\n#include <packing>\nuniform sampler2D uDepth; uniform float uShore; uniform vec2 uRes; uniform float uNear; uniform float uFar; uniform float uHasDepth; varying float vViewZ;")
+  .replace("  col = mix(col, uFoam, foam * 0.9) * uLight;", [
+    "  if (uHasDepth > 0.5) {",
+    "    float sceneZ = -perspectiveDepthToViewZ(texture2D(uDepth, gl_FragCoord.xy / uRes).x, uNear, uFar);",
+    "    float th = max(sceneZ - (-vViewZ), 0.0) * max(0.25, abs(V.y));",
+    "    col = mix(mix(uColor, vec3(1.0), 0.18), col, smoothstep(0.0, uShore * 3.0, th));",
+    "    float sf = 1.0 - smoothstep(uShore * 0.25, uShore * (0.7 + fn * 0.8), th);",
+    "    float lace = step(0.45, wn(flow * 6.0 + vec2(uT * 0.4, 0.0) + th * 3.0));",
+    "    foam = clamp(max(foam, sf * mix(1.0, lace, smoothstep(uShore * 0.3, uShore * 0.9, th))), 0.0, 1.0);",
+    "  }",
+    "  col = mix(col, uFoam, foam * 0.9) * uLight;",
+  ].join("\n"));
 function buildWater(o, d) {
   const sh = d.shape;
   let g;
@@ -278,9 +301,12 @@ function buildWater(o, d) {
     uT: { value: 0 }, uLight: { value: 1 }, uWaves: { value: d.waves }, uSpeed: { value: d.speed }, uFoamW: { value: d.foamWidth }, uOpacity: { value: d.opacity },
     uKind: { value: sh.kind === "stream" ? 0 : 1 }, uWidth: { value: sh.width || 1 }, uRound: { value: sh.round ? 1 : 0 }, uSize: { value: new THREE.Vector2(...(sh.size || [1, 1])) },
   }]);
-  const m = new THREE.ShaderMaterial({ uniforms: u, vertexShader: WATER_VS, fragmentShader: WATER_FS, transparent: true, depthWrite: false, fog: true });
+  // Scene Phase 10 (#365): a shoreline reads the scene's depth (its own shader, so water without one is unchanged).
+  if (d.shore > 0) Object.assign(u, { uDepth: { value: null }, uShore: { value: d.shore }, uRes: { value: new THREE.Vector2(1, 1) }, uNear: { value: 0.05 }, uFar: { value: 500 }, uHasDepth: { value: 0 } });
+  const m = new THREE.ShaderMaterial({ uniforms: u, vertexShader: d.shore > 0 ? WATER_VS_SHORE : WATER_VS, fragmentShader: d.shore > 0 ? WATER_FS_SHORE : WATER_FS, transparent: true, depthWrite: false, fog: true });
   m.opacity = d.opacity;
-  const mesh = new THREE.Mesh(g, m); mesh.renderOrder = 1;
+  if (d.shore > 0) shoreWaters.push(m);
+  const mesh = new THREE.Mesh(g, m); mesh.renderOrder = 1; mesh.userData.noDepth = true;
   if (shadows) mesh.receiveShadow = false;
   const node = new THREE.Group(); node.rotation.order = "XYZ"; node.add(mesh);
   return { node, tint: false, mats: [{ m, opacity: d.opacity, transparent: true }], water: { m } };

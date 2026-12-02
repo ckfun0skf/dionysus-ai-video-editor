@@ -1,5 +1,6 @@
 import type { SceneDoc } from "../domain/scene";
 import { writeManifest } from "../domain/htmlClipPackage";
+import { styledDoc } from "../domain/sceneStyle";
 import { characterDataTag, SCENE_BUILD_JS, sceneFileUse, scenePageKey, worldDataTag } from "./scenePage";
 
 /**
@@ -193,14 +194,16 @@ export function sceneEditPageKey(doc: SceneDoc | undefined): string {
   const hit = editKeys.get(doc);
   if (hit !== undefined) return hit;
   const w = doc.world && typeof doc.world === "object" ? doc.world : {};
-  const lights = Array.isArray(w.lights) ? w.lights.map((l) => (l && typeof l === "object" ? { type: l.type, shadow: l.shadow ?? null } : l)) : w.lights;
+  const lights = Array.isArray(w.lights) ? w.lights.map((l) => (l && typeof l === "object" ? { type: l.type, shadow: l.shadow ?? null, ...(l.halo !== undefined ? { halo: l.halo } : {}) } : l)) : w.lights;
   const key = scenePageKey({ ...doc, world: { ...w, lights } as typeof w });
   editKeys.set(doc, key);
   return key;
 }
 
 /** The Edit view page for one scene (the HTML clip host adds the CSP, import map and runtime). */
-export function sceneEditPage(doc: SceneDoc | undefined): string {
+export function sceneEditPage(source: SceneDoc | undefined): string {
+  // Scene Phase 10 (#365): the Edit view shows the style preset too.
+  const doc = source && styledDoc(source);
   const { files, ...rest } = doc ?? { format: "dionysus.scene/1" as const, objects: [] };
   const json = JSON.stringify(rest).replace(/</g, "\\u003c");
   const page = `<!doctype html>

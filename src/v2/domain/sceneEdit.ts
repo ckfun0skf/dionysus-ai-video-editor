@@ -12,7 +12,7 @@ import {
   cameraKeyOf, lookTargetOf, modelAnimations, sceneCameraDefs, modelNodes, SCENE_BASE_FUNCTIONS, SCENE_CAMERA, SCENE_CAMERA_FUNCTIONS, SCENE_DEFAULT_LIGHTS, SCENE_DEFAULTS, SCENE_LOOPS,
   stateAt, type SceneDoc, type SceneEase, type SceneEvent, type SceneLight, type SceneObject, type SceneShape, type SceneWorld, type Vec3,
 } from "./scene";
-import { getLookProp, SCENE_LOOK_CALLS, SCENE_LOOK_IDS, type SceneLookCall } from "./sceneLook";
+import { getLookProp, postHas, SCENE_LOOK_CALLS, SCENE_LOOK_IDS, type SceneLookCall } from "./sceneLook";
 import { BUILTIN_CLIP_NAMES, SCENE_CHARACTER_CALLS, type SceneAnimationEntry } from "./sceneCharacter";
 import { SCENE_MOODS, SIT_POSES } from "./sceneActing";
 import { SCENE_CAMERA_RIGS, SHOT_ANGLES, SHOT_HEIGHTS, SHOT_SIZES, type SceneCameraDef, type SceneShot } from "./sceneCamera";
@@ -273,7 +273,7 @@ function lookCalls(doc: SceneDoc, obj: string): [string, SceneLookCall][] | unde
   const w = isObj(doc.world) ? doc.world : {};
   if (look.kind !== "light" && !isObj((w as Record<string, unknown>)[look.kind])) return [];
   const post: Record<string, unknown> = isObj(w.post) ? w.post as Record<string, unknown> : {};
-  return Object.entries(SCENE_LOOK_CALLS[look.kind]).filter(([, c]) => !c.needs || post[c.needs] === true || isObj(post[c.needs]));
+  return Object.entries(SCENE_LOOK_CALLS[look.kind]).filter(([, c]) => !c.needs || postHas(post, c.needs));
 }
 
 /** The calls an object (or the camera) offers: base functions (animation ones for models only), then its own functions. */

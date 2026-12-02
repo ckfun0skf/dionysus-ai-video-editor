@@ -27,6 +27,7 @@ import { SHOT_ANGLES, type SceneShotAngle, type SceneShotHeight, type SceneShotS
 import { findSceneTemplate, fitFramingCameras, sceneFromTemplate, sceneTemplateList, type TemplateCharacter, type TemplateOverrides } from "./sceneTemplates";
 import { eventSpan, frameInForce, idleStretches, reviewShotText } from "./sceneReview";
 import { SCENE_LOOK_IDS } from "./sceneLook";
+import { SCENE_STYLES, setSceneStyle, styleNameOf, type SceneStyleName } from "./sceneStyle";
 import type { SceneLibraryStore } from "./sceneAssets";
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -109,7 +110,8 @@ export function parseCameraPlan(text: string): { steps: CameraStep[]; skipped: s
 
 // ---------------------------------------------------------------------------------------------- mood in words
 
-export interface ShotMood { preset?: string; timeOfDay?: TimeOfDay; timeTo?: TimeOfDay; palette?: ScenePalette; post?: ScenePostPreset }
+/** Scene Phase 10 (#365): `style` — a style preset ("anime", "painterly" …), read from words like "anime cel" too. */
+export interface ShotMood { preset?: string; timeOfDay?: TimeOfDay; timeTo?: TimeOfDay; palette?: ScenePalette; post?: ScenePostPreset; style?: SceneStyleName }
 const TOD_WORDS: [RegExp, TimeOfDay][] = [
   [/\b(dawn|sunrise|daybreak)\b/, "dawn"], [/\bmorning\b/, "morning"], [/\b(noon|midday)\b/, "noon"], [/\bafternoon\b/, "afternoon"],
   [/\b(golden( hour)?|late afternoon)\b/, "golden"], [/\b(dusk|sunset|twilight|evening)\b/, "dusk"], [/\b(night|midnight|moonlit)\b/, "night"],
@@ -123,6 +125,7 @@ export function parseMood(v: unknown): ShotMood | { error: string } {
     if (v.palette !== undefined) { if (!(SCENE_PALETTES as readonly unknown[]).includes(v.palette)) return fail(`mood.palette must be one of ${SCENE_PALETTES.join(", ")}.`); m.palette = v.palette as ScenePalette; }
     if (v.post !== undefined) { if (!(SCENE_POST_PRESETS as readonly unknown[]).includes(v.post)) return fail(`mood.post must be one of ${SCENE_POST_PRESETS.join(", ")}.`); m.post = v.post as ScenePostPreset; }
     if (v.preset !== undefined) { const p = scenePreset(v.preset); if (!p || p.kind !== "look") return fail(`mood.preset: no look preset "${String(v.preset)}" (list_scene_presets).`); m.preset = p.id; }
+    if (v.style !== undefined) { const st = styleNameOf(v.style); if (!st) return fail(`mood.style must be one of ${SCENE_STYLES.join(", ")}.`); m.style = st; }
     return m;
   }
   if (typeof v !== "string") return fail('"mood" must be words ("dusk fading to night, warm") or { timeOfDay, timeTo, palette, post, preset }.');
@@ -138,7 +141,9 @@ export function parseMood(v: unknown): ShotMood | { error: string } {
   const preset = ["dusk-village", "golden-hour", "noon-sunny", "interior-lamp", "rainy-night", "moonlit", "overcast", "studio"].find((id) => s.includes(id) || s.includes(id.replace("-", " ")));
   if (preset && !(preset === "dusk-village" && m.timeOfDay)) m.preset = preset;
   if (/\b(rain|rainy|storm)\b/.test(s)) m.preset = "rainy-night";
-  if (!Object.keys(m).length) return fail(`"mood": I couldn't read "${v}" — use a time of day (${TIMES_OF_DAY.join(", ")}), "X fading to Y", a palette (${SCENE_PALETTES.join(", ")}) or a post preset (${SCENE_POST_PRESETS.join(", ")}).`);
+  const st = styleNameOf(s);
+  if (st) m.style = st;
+  if (!Object.keys(m).length) return fail(`"mood": I couldn't read "${v}" — use a time of day (${TIMES_OF_DAY.join(", ")}), "X fading to Y", a palette (${SCENE_PALETTES.join(", ")}), a post preset (${SCENE_POST_PRESETS.join(", ")}) or a style (${SCENE_STYLES.join(", ")}).`);
   return m;
 }
 
@@ -436,6 +441,8 @@ export interface FilmShotInput {
   subject?: string;
   seed?: number;
   name?: string;
+  /** Scene Phase 10 (#365): a style preset (anime | painterly | arcane | storybook | diorama, or a word for one). */
+  style?: string;
 }
 export interface FilmShotReport {
   /** One line: what was made. */
@@ -465,6 +472,7 @@ export function filmShotProblem(a: Record<string, unknown>): string | undefined 
   if (a.subject !== undefined && typeof a.subject !== "string") return '"subject" must be an object id.';
   if (a.seed !== undefined && !num(a.seed)) return '"seed" must be a number.';
   if (a.name !== undefined && typeof a.name !== "string") return '"name" must be text.';
+  if (a.style !== undefined && !styleNameOf(a.style)) return `"style" must be one of ${SCENE_STYLES.join(", ")} (or a word for one, like "anime cel" or "BotW-like").`;
   if (a.characters !== undefined && !Array.isArray(a.characters)) return '"characters" must be a list of names or { id?, name?, asset?, use? }.';
   return undefined;
 }
@@ -494,7 +502,7 @@ function buildSet(input: FilmShotInput, mood: ShotMood, T: number | undefined, b
     const o: TemplateOverrides = {
       ...(T ? { durationSec: T } : {}), ...(mood.timeOfDay ? { timeOfDay: mood.timeOfDay } : {}), ...(mood.timeTo ? { timeTo: mood.timeTo } : {}),
       ...(mood.palette ? { palette: mood.palette } : {}), ...(mood.post ? { post: mood.post } : {}), ...(input.characters ? { characters: input.characters } : {}),
-      ...(num(input.seed) ? { seed: input.seed } : {}), ...(input.name ? { name: input.name } : {}),
+      ...(num(input.seed) ? { seed: input.seed } : {}), ...(input.name ? { name: input.name } : {}), ...(mood.style ? { style: mood.style } : {}),
     };
     const t = sceneFromTemplate(input.template, o, lib);
     if ("error" in t) return t;
@@ -532,6 +540,7 @@ function applyMoodTo(d: SceneDoc, m: ShotMood): { doc: SceneDoc; notes: string[]
     if ("error" in r) return r;
     d = r.doc; notes.push(`The light changes to ${m.timeTo} from ${r3(T * 0.2)}s.`);
   }
+  if (m.style) { const r = setSceneStyle(d, m.style); if ("error" in r) return r; d = r.doc; }
   return { doc: d, notes };
 }
 
@@ -545,6 +554,7 @@ export function filmShot(input: FilmShotInput, o: { base?: SceneDoc; lib?: Scene
   const moodIn = parseMood(input.mood);
   if ("error" in moodIn) return moodIn;
   const mood: ShotMood = { ...moodIn };
+  if (input.style !== undefined) mood.style = styleNameOf(input.style);
   if (o.continuity?.timeOfDay && !mood.timeOfDay) mood.timeOfDay = o.continuity.timeOfDay;
   const plan = stepsOf(input.camera);
   if ("error" in plan) return plan;
@@ -662,7 +672,7 @@ export function filmSequence(input: FilmSequenceInput, o: { base?: SceneDoc; lib
   if (input.template === undefined && input.scene === undefined && !o.base) return fail(`Give "template" (${sceneTemplateList(o.lib).map((t) => t.id).join(", ")}) or "scene" (a stage_scene brief): every shot is filmed on that set.`);
   const seqMood = parseMood(input.mood);
   if ("error" in seqMood) return seqMood;
-  const keep: ShotMood = { ...(seqMood.palette ? { palette: seqMood.palette } : {}), ...(seqMood.post ? { post: seqMood.post } : {}) };
+  const keep: ShotMood = { ...(seqMood.palette ? { palette: seqMood.palette } : {}), ...(seqMood.post ? { post: seqMood.post } : {}), ...(seqMood.style ? { style: seqMood.style } : {}) };
   const out: { doc: SceneDoc; report: FilmShotReport; line: ShotLine }[] = [];
   let continuity: ShotContinuity | undefined;
   for (const [i, raw] of input.shots.entries()) {
@@ -673,7 +683,7 @@ export function filmSequence(input: FilmSequenceInput, o: { base?: SceneDoc; lib
     if (i > 0 && line.mood !== undefined) { const m = parseMood(line.mood); if (!("error" in m)) mood = { ...keep, ...m }; }
     const r = filmShot({
       ...(input.template !== undefined ? { template: input.template } : {}), ...(input.scene !== undefined ? { scene: input.scene } : {}),
-      ...(input.characters ? { characters: input.characters } : {}), ...(num(input.seed) ? { seed: input.seed } : {}),
+      ...(input.characters ? { characters: input.characters } : {}), ...(num(input.seed) ? { seed: input.seed } : {}), ...(input.style !== undefined ? { style: input.style } : {}),
       ...(line.action ? { action: line.action } : {}), camera: line.camera ?? "wide → medium", ...(mood !== undefined ? { mood } : {}),
       ...(num(line.durationSec) ? { durationSec: line.durationSec } : {}), ...(line.subject ?? input.subject ? { subject: line.subject ?? input.subject } : {}),
       name: line.name ?? `${input.name ?? "Shot"} ${i + 1}`,

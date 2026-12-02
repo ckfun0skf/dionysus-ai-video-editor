@@ -5,6 +5,8 @@ import { glbInfoOfDataUrl } from "../domain/glb";
 import { writeManifest } from "../domain/htmlClipPackage";
 import { sceneWorldData, worldTextures } from "../domain/sceneWorld";
 import { SCENE_WORLD_JS } from "./sceneWorldPage";
+import { SCENE_STYLE_JS, SCENE_STYLE_POST_JS } from "./sceneStylePage";
+import { styledDoc } from "../domain/sceneStyle";
 
 /**
  * The built-in runtime page of the `scene` clip type (P74, Phase 2 step 2.1; decision 1). It runs in the same
@@ -524,7 +526,7 @@ function buildMannequin(o) {
   const pelvis = new THREE.Mesh(new THREE.CapsuleGeometry(0.13 * s, 0.06 * s, 6, 14), pants); pelvis.rotation.z = Math.PI / 2; pelvis.scale.set(1, 1, 0.75); bones.hips.add(pelvis);
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.15 * s, 0.22 * s, 6, 16), cloth); torso.position.y = 0.12 * s; torso.scale.set(1.05, 1, 0.68); bones.spine.add(torso);
   limb(bones.neck, 0.1, 0.045, "y", skin);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.115 * s, 28, 20), skin); head.position.y = 0.1 * s; head.scale.set(0.92, 1.05, 0.98); bones.head.add(head);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.115 * s, 28, 20), skin); head.position.y = 0.1 * s; head.scale.set(0.92, 1.05, 0.98); head.name = "face"; bones.head.add(head);
   const cap = new THREE.Mesh(new THREE.SphereGeometry(0.122 * s, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.5), hair); cap.position.set(0, 0.11 * s, -0.012 * s); cap.rotation.x = -0.62; cap.scale.set(0.96, 1.05, 1.04); bones.head.add(cap);
   // The face (+z): eyes, brows, a mouth (open) and a smile line.
   const eyes = [-1, 1].map((sx) => { const e = new THREE.Mesh(new THREE.SphereGeometry(0.016 * s, 10, 8), dark); e.position.set(0.04 * sx * s, 0.115 * s, 0.103 * s); e.scale.z = 0.5; bones.head.add(e); return e; });
@@ -566,7 +568,9 @@ const lights = Array.isArray(world.lights) && world.lights.length ? world.lights
 const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 // Scene Phase 1 (#350): shadows (any light with "shadow" turns the shadow map on; every object then casts and receives).
 const shadows = lights.some((l) => l && l.shadow && (l.type === "directional" || l.type === "point"));
-if (shadows) { renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; }
+// Scene Phase 10 (#365): world.shadows.type picks the filter ("pcf" as before, "pcfsoft", "vsm" blurred by radius).
+const shadowType = isObj(world.shadows) ? world.shadows.type : null;
+if (shadows) { renderer.shadowMap.enabled = true; renderer.shadowMap.type = shadowType === "vsm" ? THREE.VSMShadowMap : shadowType === "pcfsoft" ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap; }
 const lightNodes = [];
 for (const l of lights) {
   const c = new THREE.Color(l.color || "#ffffff"), k = typeof l.intensity === "number" ? l.intensity : 1;
@@ -581,6 +585,7 @@ for (const l of lights) {
     L.shadow.bias = typeof s.bias === "number" ? s.bias : -0.0005;
     L.shadow.normalBias = typeof s.normalBias === "number" ? s.normalBias : 0.02;
     L.shadow.radius = typeof s.radius === "number" ? s.radius : 2;
+    if (shadowType === "vsm") L.shadow.blurSamples = 16;
     if (L.isDirectionalLight) { const a = s.area || 10, sc = L.shadow.camera; sc.left = -a; sc.right = a; sc.top = a; sc.bottom = -a; sc.near = 0.1; sc.far = 200; sc.updateProjectionMatrix(); }
   }
   scene.add(L); lightNodes.push(L);
@@ -596,6 +601,7 @@ function applyLights(list) {
     if (L.isHemisphereLight && l.groundColor) L.groundColor.set(l.groundColor);
     L.updateMatrixWorld(); if (L.target) L.target.updateMatrixWorld();
   });
+  updateHalos();
 }
 // Scene Phase 1: materials. "standard" is the old look; "toon" bands the light (a gradient map of "steps"); "unlit"
 // ignores lights; "rim" adds a fresnel edge; "outline" adds an inverted hull (a back-face shell pushed out along the
@@ -628,6 +634,7 @@ function makeMaterial(type, from, spec) {
   let m;
   if (type === "unlit") m = new THREE.MeshBasicMaterial(p);
   else if (type === "toon") m = new THREE.MeshToonMaterial({ ...p, gradientMap: gradientMap(spec.steps), normalMap: from.normalMap || null, emissive: from.emissive ? from.emissive.clone() : new THREE.Color(0), emissiveMap: from.emissiveMap || null });
+  else if (type === "cel") m = new THREE.MeshToonMaterial({ ...p, normalMap: from.normalMap || null, emissive: from.emissive ? from.emissive.clone() : new THREE.Color(0), emissiveMap: from.emissiveMap || null });
   else m = new THREE.MeshStandardMaterial({ ...p, roughness: from.roughness ?? 0.55, metalness: from.metalness ?? 0.1, normalMap: from.normalMap || null, emissive: from.emissive ? from.emissive.clone() : new THREE.Color(0), emissiveMap: from.emissiveMap || null });
   return m;
 }
@@ -638,6 +645,9 @@ function styleMaterial(x, spec) {
   if (spec.emissive && m.emissive) { m.emissive.set(spec.emissive); m.emissiveIntensity = typeof spec.emissiveIntensity === "number" ? spec.emissiveIntensity : 1; }
   else if (typeof spec.emissiveIntensity === "number" && m.emissive) m.emissiveIntensity = spec.emissiveIntensity;
   addRim(m, spec.rim);
+  // Scene Phase 10 (#365): faceted shading, cel shading with face control, painted grain (after the rim patch).
+  if (spec.flat === true && !m.isMeshBasicMaterial) { m.flatShading = true; m.needsUpdate = true; }
+  addCel(m, spec);
   return m;
 }
 const outlineMats = new Map();
@@ -667,7 +677,10 @@ function styleTree(root, spec, mats) {
     if (shadows) { n.castShadow = true; n.receiveShadow = true; }
     if (!spec) continue;
     const list = Array.isArray(n.material) ? n.material : [n.material];
-    const next = list.map((x) => styleMaterial(x, spec));
+    // Scene Phase 10 (#365): face shadow control only on face / head meshes.
+    const name = n.name || (n.parent && n.parent.name) || "";
+    const sp = spec.face && !/face|head/i.test(name) ? { ...spec, face: 0 } : spec;
+    const next = list.map((x) => styleMaterial(x, sp));
     n.material = Array.isArray(n.material) ? next : next[0];
     if (spec.outline) { const om = addOutline(n, spec.outline); if (mats) mats.push({ m: om, opacity: 1, transparent: false }); }
   }
@@ -732,7 +745,7 @@ const geometry = (o) => {
     default: { const [w, h, d] = sizeOf(o, 3, [1, 1, 1]); return new THREE.BoxGeometry(w, h, d); }
   }
 };
-${SCENE_WORLD_JS}// Each object is one node: its shape's mesh, or (P75) a group holding its loaded GLB. "mats" are the materials its
+${SCENE_STYLE_JS}${SCENE_WORLD_JS}// Each object is one node: its shape's mesh, or (P75) a group holding its loaded GLB. "mats" are the materials its
 // opacity applies to, with the material's own opacity and transparency; "tint" = the shape's colour applies.
 const nodes = new Map();
 const objects = (Array.isArray(doc.objects) ? doc.objects : []).filter((o) => o && typeof o.id === "string");
@@ -975,7 +988,7 @@ ${SCENE_CHARACTER_JS}
  * saturation, vignette, film grain seeded by the frame's time) and FXAA or SMAA. Every value is set per frame from
  * state.post, and composer.render(0) never reads a clock, so a frame is a function of the document and t.
  */
-export const SCENE_POST_JS = `const GRADE = {
+export const SCENE_POST_JS = `${SCENE_STYLE_POST_JS}const GRADE = {
   uniforms: { tDiffuse: { value: null }, contrast: { value: 1 }, saturation: { value: 1 }, lift: { value: new THREE.Vector3() }, gamma: { value: new THREE.Vector3(1, 1, 1) },
     gain: { value: new THREE.Vector3(1, 1, 1) }, vignette: { value: 0 }, grain: { value: 0 }, seed: { value: 0 }, res: { value: new THREE.Vector2(1, 1) } },
   vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
@@ -1004,6 +1017,7 @@ async function initPost() {
   const composer = new L.EffectComposer(renderer);
   composer.renderToScreen = true;
   const on = (v) => v === true || isObj(v);
+  const has = (v) => on(v) || typeof v === "number";
   const x = { composer };
   // SSAOPass draws its sample kernel from the clip runtime's seeded random numbers, and the page builds everything in
   // the same order for one document, so preview and export get the same kernel.
@@ -1012,8 +1026,14 @@ async function initPost() {
   if (on(P.ssao)) { x.ssao = new L.SSAOPass(scene, camera, w, h); composer.addPass(x.ssao); }
   if (on(P.bloom)) { x.bloom = new L.UnrealBloomPass(new THREE.Vector2(w, h), 0.6, 0.4, 0.85); composer.addPass(x.bloom); }
   if (on(P.dof)) { x.dof = new L.BokehPass(scene, camera, { focus: 6, aperture: 0.01, maxblur: 0.01 }); composer.addPass(x.dof); }
+  // Scene Phase 10 (#365): god rays in linear light (before tone mapping); brush strokes and tilt-shift after it,
+  // paper after the grade. Each pass exists only when declared, so older scenes keep exactly their stack.
+  if (on(P.godRays)) { x.rays = new L.ShaderPass(GODRAYS); composer.addPass(x.rays); }
   composer.addPass(new L.OutputPass());
+  if (has(P.paint)) { x.paint = new L.ShaderPass(KUWAHARA); composer.addPass(x.paint); }
+  if (has(P.tiltShift)) { x.tilt = new L.ShaderPass(TILTSHIFT); composer.addPass(x.tilt); }
   x.grade = new L.ShaderPass(GRADE); composer.addPass(x.grade);
+  if (has(P.paper)) { x.paper = new L.ShaderPass(PAPER); composer.addPass(x.paper); }
   const aa = P.aa || "fxaa";
   if (aa === "fxaa") { x.fxaa = new L.ShaderPass(L.FXAAShader); composer.addPass(x.fxaa); }
   else if (aa === "smaa") {
@@ -1054,6 +1074,11 @@ function renderPost(s, rw, rh, ss, t) {
     g.vignette.value = p.vignette; g.grain.value = p.grain;
     // Grain: one pattern per frame time, the same size at any supersampling.
     g.seed.value = Math.floor(t * 1000) % 9973; g.res.value.set(rw / ss, rh / ss);
+    // Scene Phase 10 (#365): the new passes (sizes in output pixels, so supersampling looks the same).
+    if (x.rays) { const u = x.rays.uniforms, r = p.godRays; const k = r ? raysSun(s, u) : 0; u.strength.value = r ? r.strength * k : 0; if (r) { u.decay.value = r.decay; u.density.value = r.density; u.threshold.value = r.threshold; } }
+    if (x.paint) { x.paint.uniforms.amount.value = p.paint || 0; x.paint.uniforms.texel.value.set(ss / rw, ss / rh); }
+    if (x.tilt) { x.tilt.uniforms.amount.value = p.tiltShift || 0; x.tilt.uniforms.texel.value.set(ss / rw, ss / rh); }
+    if (x.paper) { x.paper.uniforms.amount.value = p.paper || 0; x.paper.uniforms.res.value.set(rw / ss, rh / ss); }
   }
   x.composer.render(0);
 }
@@ -1078,6 +1103,8 @@ const SCENE_CLIP_JS = `dionysus.clip({
     worldFrame = { s, cam: camera };
     for (const o of s.objects) { const n = nodes.get(o.id); if (n) applyObject(n, o, time); }
     applyHolds(s.objects);
+    // Scene Phase 10 (#365): the depth the water's shoreline reads (only scenes with a shore).
+    if (shoreWaters.length) renderShoreDepth(rw, rh);
     if (post) renderPost(s, rw, rh, ss, time);
     else renderer.render(scene, camera);
   },
@@ -1091,7 +1118,9 @@ export const SCENE_RUNTIME_JS = SCENE_BUILD_JS + SCENE_POST_JS + SCENE_CLIP_JS;
  * serves them as blob: URLs (`ctx.asset(name)`, as for code clips since P55), and GLTFLoader is added to the page's
  * libraries only when an object has a model.
  */
-export function scenePage(doc: SceneDoc | undefined): string {
+export function scenePage(source: SceneDoc | undefined): string {
+  // Scene Phase 10 (#365): the page draws the document with its style preset filled in.
+  const doc = source && styledDoc(source);
   const { files, ...rest } = doc ?? { format: "dionysus.scene/1" as const, objects: [] };
   const json = JSON.stringify(rest).replace(/</g, "\\u003c");
   const page = `<!doctype html>
@@ -1138,8 +1167,9 @@ export function sceneFileUse(doc: Pick<SceneDoc, "objects"> & { world?: SceneDoc
  * the frame again (no reload). Files are keyed by name, length and a hash of their text.
  */
 const pageKeys = new WeakMap<SceneDoc, string>();
-export function scenePageKey(doc: SceneDoc | undefined): string {
-  if (!doc) return "none";
+export function scenePageKey(source: SceneDoc | undefined): string {
+  if (!source) return "none";
+  const doc = styledDoc(source);
   const hit = pageKeys.get(doc);
   if (hit !== undefined) return hit;
   const lights = doc.world && typeof doc.world === "object" ? doc.world.lights : undefined;
@@ -1161,7 +1191,8 @@ export function scenePageKey(doc: SceneDoc | undefined): string {
  * the upper-body bones, and each GLB character's and library clip's bone map (its `rig`, else auto-detected from the
  * file's node names). Only scenes with characters or library clips get it.
  */
-export function characterDataTag(doc: SceneDoc | undefined): string {
+export function characterDataTag(source: SceneDoc | undefined): string {
+  const doc = source && styledDoc(source);
   const objects = doc && Array.isArray(doc.objects) ? doc.objects : [];
   const lib = doc && doc.animations && typeof doc.animations === "object" ? doc.animations : {};
   if (!objects.some((o) => o && o.character && typeof o.character === "object") && !Object.keys(lib).length) return "";
@@ -1181,8 +1212,8 @@ export function characterDataTag(doc: SceneDoc | undefined): string {
  * Scene Phase 5 (#354): the world pieces' data the page reads (domain/sceneWorld.ts sceneWorldData): terrain grids,
  * scatter copies, water shapes and particle settings by object id. Only scenes with world pieces get it.
  */
-export function worldDataTag(doc: SceneDoc | undefined): string {
-  const data = sceneWorldData(doc);
+export function worldDataTag(source: SceneDoc | undefined): string {
+  const data = sceneWorldData(source && styledDoc(source));
   return data ? `<script type="application/json" id="dionysus-world">${JSON.stringify(data).replace(/</g, "\u003c")}</script>\n` : "";
 }
 /** FNV-1a over the text (32-bit, hex). */

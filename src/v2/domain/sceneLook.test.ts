@@ -40,7 +40,7 @@ describe("Scene Phase 1: validation", () => {
     const obj = (material: unknown) => base({ objects: [{ id: "a", material } as never] });
     expect(errors(obj("toon"))).toEqual([]);
     expect(errors(obj({ type: "toon", steps: 4, outline: { color: "#000000", width: 0.03 }, rim: true, emissive: "#ff8800", emissiveIntensity: 2 }))).toEqual([]);
-    expect(errors(obj("shiny"))[0]).toMatch(/^objects\[0\].material: must be one of "standard", "toon", "unlit", "keep"/);
+    expect(errors(obj("shiny"))[0]).toMatch(/^objects\[0\].material: must be one of "standard", "toon", "cel", "unlit", "keep"/);
     expect(errors(obj({ steps: 9 }))).toEqual(["objects[0].material.steps: must be a whole number from 2 to 8."]);
     expect(errors(obj({ outline: { width: 3 } }))).toEqual(["objects[0].material.outline.width: must be a number from 0 to 1."]);
     expect(errors(obj({ glow: 1 }))[0]).toMatch(/material.glow: is not a field here/);
