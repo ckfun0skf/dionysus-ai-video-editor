@@ -53,7 +53,7 @@ export const SCENE_STYLE_PRESETS: Record<SceneStyleName, SceneStylePreset> = {
     terrain: { type: "cel", threshold: 0.45, softness: 0.08, shadowColor: "#6b7896" },
     scatter: { type: "cel", threshold: 0.45, softness: 0.06, shadowColor: "#5f7397", outline: outline("#1f2a1c", 0.006) },
     post: { toneMapping: "aces", exposure: 1.05, contrast: 1.08, saturation: 1.25, lift: [0.02, 0.01, 0.04], gain: [1.02, 1, 0.98], vignette: 0.15, bloom: { strength: 0.55, radius: 0.5, threshold: 0.8 }, godRays: { strength: 0.35 }, aa: "smaa" },
-    shadows: "pcfsoft", shadowRadius: 2, halo: { size: 1.4, strength: 0.9 }, shore: 0.6, fullSway: true,
+    shadows: "pcfsoft", shadowRadius: 2, halo: { size: 1.4, strength: 0.9 }, shore: 0.2, fullSway: true,
   },
   painterly: {
     label: "Painterly",
@@ -63,7 +63,7 @@ export const SCENE_STYLE_PRESETS: Record<SceneStyleName, SceneStylePreset> = {
     terrain: { type: "cel", threshold: 0.42, softness: 0.22, shadowColor: "#5d6f99", grain: 0.5 },
     scatter: { type: "cel", threshold: 0.42, softness: 0.2, shadowColor: "#52699a", grain: 0.45 },
     post: { toneMapping: "aces", exposure: 1.1, contrast: 0.95, saturation: 1.1, lift: [0.04, 0.04, 0.06], gamma: [1.05, 1.02, 1], bloom: { strength: 0.35, radius: 0.6, threshold: 0.85 }, godRays: { strength: 0.5 }, paint: 0.6, aa: "fxaa" },
-    shadows: "vsm", shadowRadius: 6, halo: { size: 1.8, strength: 0.7 }, shore: 0.8, fullSway: true,
+    shadows: "vsm", shadowRadius: 6, halo: { size: 1.8, strength: 0.7 }, shore: 0.25, fullSway: true,
   },
   arcane: {
     label: "Arcane-like",
@@ -73,7 +73,7 @@ export const SCENE_STYLE_PRESETS: Record<SceneStyleName, SceneStylePreset> = {
     terrain: { type: "cel", threshold: 0.5, softness: 0.1, shadowColor: "#1c2140", grain: 0.7 },
     scatter: { type: "cel", threshold: 0.5, softness: 0.08, shadowColor: "#18203a", grain: 0.6, outline: outline("#120e16", 0.008) },
     post: { toneMapping: "aces", exposure: 1, contrast: 1.35, saturation: 0.9, lift: [-0.02, 0, 0.04], gamma: [1, 0.98, 0.92], gain: [1.08, 1, 0.92], vignette: 0.45, grain: 0.18, bloom: { strength: 0.7, radius: 0.4, threshold: 0.7 }, godRays: { strength: 0.45 }, paper: 0.25, aa: "smaa" },
-    shadows: "pcf", shadowRadius: 1, halo: { size: 1.2, strength: 1.2 }, shore: 0.4, fullSway: true,
+    shadows: "pcf", shadowRadius: 1, halo: { size: 1.2, strength: 1.2 }, shore: 0.15, fullSway: true,
   },
   storybook: {
     label: "Storybook",
@@ -83,7 +83,7 @@ export const SCENE_STYLE_PRESETS: Record<SceneStyleName, SceneStylePreset> = {
     terrain: { type: "toon", steps: 4, grain: 0.3 },
     scatter: { type: "toon", steps: 4, grain: 0.25, outline: outline("#4a3426", 0.008) },
     post: { toneMapping: "aces", exposure: 1.12, contrast: 0.9, saturation: 0.85, lift: [0.06, 0.05, 0.03], gain: [1.04, 1, 0.92], vignette: 0.35, bloom: { strength: 0.3, radius: 0.7, threshold: 0.9 }, paper: 0.6, aa: "fxaa" },
-    shadows: "vsm", shadowRadius: 8, halo: { size: 1.6, strength: 0.6 }, shore: 0.5, fullSway: true,
+    shadows: "vsm", shadowRadius: 8, halo: { size: 1.6, strength: 0.6 }, shore: 0.2, fullSway: true,
   },
   diorama: {
     label: "Low-poly diorama",
@@ -93,7 +93,7 @@ export const SCENE_STYLE_PRESETS: Record<SceneStyleName, SceneStylePreset> = {
     terrain: { type: "toon", steps: 4, flat: true },
     scatter: { type: "toon", steps: 4, flat: true },
     post: { toneMapping: "aces", exposure: 1.15, contrast: 1.1, saturation: 1.35, vignette: 0.2, bloom: { strength: 0.25, radius: 0.4, threshold: 0.9 }, tiltShift: 0.7, aa: "smaa" },
-    shadows: "pcfsoft", shadowRadius: 2, shore: 0.4, fullSway: false,
+    shadows: "pcfsoft", shadowRadius: 2, shore: 0.15, fullSway: false,
   },
 };
 
