@@ -39,7 +39,7 @@ export interface SceneMaterial {
   threshold?: number;
   /** Cel only: how soft the band edge is, 0–0.5 (default 0.03). */
   softness?: number;
-  /** Cel only: the colour shadows take (multiplies the surface; default "#9a8fb8", a cool lavender). */
+  /** Cel only: the colour shadows take (multiplies the surface; default "#5a5470", a cool dusky violet). */
   shadowColor?: string;
   /** Cel only: face shadow control 0–1 for meshes named like "face" / "head" (default 0). */
   face?: number;
@@ -343,7 +343,7 @@ export function postBase(w: Record<string, unknown>): ScenePostState | undefined
     ...(ssao ? { ssao: { radius: pick(ssao.radius, 0.5, 0.01, 64), minDistance: pick(ssao.minDistance, 0.001, 0, 1), maxDistance: pick(ssao.maxDistance, 0.1, 0, 1) } } : {}),
     aa: SCENE_AAS.includes(p.aa as SceneAA) ? p.aa as SceneAA : "fxaa",
     // Scene Phase 10 (#365): only when declared (old scenes keep exactly their state).
-    ...(rays ? { godRays: { strength: pick(rays.strength, 0.6, 0, 3), decay: pick(rays.decay, 0.96, 0.8, 1), density: pick(rays.density, 0.8, 0.1, 2), threshold: pick(rays.threshold, 0.6, 0, 4) } } : {}),
+    ...(rays ? { godRays: { strength: pick(rays.strength, 0.6, 0, 3), decay: pick(rays.decay, 0.96, 0.8, 1), density: pick(rays.density, 0.8, 0.1, 2), threshold: pick(rays.threshold, 0.75, 0, 4) } } : {}),
     ...(num(p.paint) ? { paint: pick(p.paint, 0, 0, 1) } : {}),
     ...(num(p.paper) ? { paper: pick(p.paper, 0, 0, 1) } : {}),
     ...(num(p.tiltShift) ? { tiltShift: pick(p.tiltShift, 0, 0, 1) } : {}),

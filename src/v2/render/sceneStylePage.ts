@@ -34,7 +34,7 @@ function addCel(m, spec) {
   const u = {
     celTh: { value: typeof spec.threshold === "number" ? spec.threshold : 0.5 },
     celSoft: { value: typeof spec.softness === "number" ? spec.softness : 0.03 },
-    celShade: { value: new THREE.Color(spec.shadowColor || "#9a8fb8") },
+    celShade: { value: new THREE.Color(spec.shadowColor || "#5a5470") },
     celFace: { value: face }, celGrain: { value: grain },
   };
   patchShader(m, "dionysus-cel:" + (cel ? 1 : 0) + (face > 0 ? "f" : "") + (grain > 0 ? "g" : ""), (sh) => {
