@@ -20,6 +20,7 @@ import {
   type ScenePalette, type ScenePostPreset, type TimeOfDay,
   addLibraryAsset, addLibraryFile, addWorldPiece, particleSpec, PARTICLE_PRESETS, removeLibraryFile, sceneLibrary, setSceneWind, starterAsset, WORLD_RECIPES, worldKindOf,
   type SceneWind, type WorldRecipe,
+  SCENE_SHADOW_TYPES, SCENE_STYLE_PRESETS, SCENE_STYLES, setSceneStyle,
 } from "../domain";
 import { cmd, type Engine } from "../engine";
 import type { BlobStore } from "../ports";
@@ -928,6 +929,13 @@ function SceneForm({ doc, edit, part, issues, atNow, onPickLight, onPickCamera, 
       <ColorField label="Background" value={base.background} onCommit={(v) => edit("background", (d) => updateSceneWorld(d, { background: v }))} />
       {/* Scene Phase 1 (#350): the look — post-processing, fog, sky, environment map, export supersampling. */}
       <h5><Ic g="effect" size={14} /> Look</h5>
+      {/* Scene Phase 10 (#365): a one-word style preset and the shadow filter. */}
+      <SelectField label="Style" value={typeof w.style === "string" ? w.style : ""} options={["", ...SCENE_STYLES]} labels={{ "": "None (as set)", ...Object.fromEntries(SCENE_STYLES.map((s) => [s, SCENE_STYLE_PRESETS[s].label])) }}
+        onCommit={(v) => edit(v ? `${v} style` : "no style", (d) => { const r = setSceneStyle(d, v || null); return "error" in r ? d : r.doc; })} />
+      {typeof w.style === "string" && SCENE_STYLE_PRESETS[w.style as keyof typeof SCENE_STYLE_PRESETS] && <p className="v2-abnote" data-testid="scene-style-note">{SCENE_STYLE_PRESETS[w.style as keyof typeof SCENE_STYLE_PRESETS].description} An object's own Style (Look) overrides it; post settings combine with it.</p>}
+      <SelectField label="Shadow filter" value={String(objOrUndef(w.shadows)?.type ?? "")} options={["", ...SCENE_SHADOW_TYPES]} labels={{ "": "Default (PCF)", pcf: "PCF", pcfsoft: "Soft PCF", vsm: "Blurred (VSM: by shadow softness)" }}
+        onCommit={(v) => edit("shadow filter", (d) => { const world = { ...worldOf(d) }; if (v) world.shadows = { type: v as never }; else delete world.shadows; return { ...d, world } as SceneDoc; })} />
+      <Problems list={[...issuesAt(issues, "world.style"), ...issuesAt(issues, "world.shadows")]} />
       <div className="v2-sed-picklist" role="list" aria-label="Look">
         {LOOK_IDS.map((id) => (objOrUndef(w[id]) ? <button key={id} type="button" role="listitem" className="v2-btn v2-sed-pick" onClick={() => onPickLook(id)} title={`Edit world.${id}`}><Ic g="effect" size={16} /> <span>{LOOK_NAME[id]}</span></button>
           : <button key={id} type="button" role="listitem" className="v2-btn" onClick={() => void edit(`add ${id}`, (d) => ({ doc: updateSceneLook(d, id, newLook(d, id)), sel: { kind: "look", id } }))}><Ic g="＋" size={16} /> {LOOK_NAME[id]}</button>))}
@@ -1144,6 +1152,14 @@ function LightForm({ doc, index: i, light: l, issues, edit, part, atNow, onDelet
         {l.type === "directional" && <NumField label="Shadow area (units)" value={(shadow?.area as number | undefined) ?? 10} min={0.5} max={500} step={1} onCommit={(v) => edit("shadow area", (d) => updateSceneLight(d, i, { shadow: { ...shadow, area: v } }))} />}
       </>}
     </>}
+    {/* Scene Phase 10 (#365): a lamp's glow in the air. */}
+    {l.type === "point" && <>
+      <CheckField label="Halo (glow in the air)" value={!!l.halo} onCommit={(v) => edit(v ? "light halo" : "no light halo", (d) => updateSceneLight(d, i, { halo: v ? true : undefined }))} />
+      {l.halo && <>
+        <NumField label="Halo size" value={objOrUndef(l.halo)?.size as number | undefined ?? 1.2} min={0.05} max={50} step={0.1} onCommit={(v) => edit("halo size", (d) => updateSceneLight(d, i, { halo: { ...(objOrUndef(l.halo) ?? {}), size: v } }))} />
+        <NumField label="Halo strength" value={objOrUndef(l.halo)?.strength as number | undefined ?? 0.8} min={0} max={5} step={0.05} onCommit={(v) => edit("halo strength", (d) => updateSceneLight(d, i, { halo: { ...(objOrUndef(l.halo) ?? {}), strength: v } }))} />
+      </>}
+    </>}
     <p className="v2-abnote">{lightHasPosition(l) ? "Drag it in the Edit view to move it. " : "An ambient or hemisphere light lights from everywhere, so it has no position. "}
       {sunDriven ? "The sky's sun places this light (world.sky.light). " : ""}
       {live ? "Its values here are from 0 s; change it over time with events on its track (＋)." : defaults ? "" : "Give it an id to change it over time with events."}</p>
@@ -1300,6 +1316,15 @@ function LookForm({ doc, id, issues, edit, part, atNow, onRemoved }: { doc: Scen
       <CheckField label="Ambient occlusion (SSAO)" value={!!p.ssao} onCommit={(v) => toggle("ssao", "ambient occlusion", v)} />
       {p.ssao && <NumField label="AO radius" value={p.ssao.radius} min={0.01} max={64} step={0.05} onCommit={(v) => sub("ssao", "ao radius", { radius: v })} />}
       <SelectField label="Anti-aliasing" value={p.aa} options={[...SCENE_AAS]} labels={{ none: "None", fxaa: "FXAA", smaa: "SMAA" }} onCommit={(v) => put("anti-aliasing", { aa: v })} />
+      {/* Scene Phase 10 (#365): god rays, brush strokes, paper, tilt-shift. */}
+      <CheckField label="God rays" value={!!p.godRays} onCommit={(v) => toggle("godRays", "god rays", v)} />
+      {p.godRays && <>
+        <NumField label="God rays strength" value={p.godRays.strength} min={0} max={3} step={0.05} onCommit={(v) => sub("godRays", "god rays strength", { strength: v })} />
+        <NumField label="God rays threshold" value={p.godRays.threshold} min={0} max={4} step={0.05} onCommit={(v) => sub("godRays", "god rays threshold", { threshold: v })} />
+      </>}
+      <NumField label="Brush strokes (painterly)" value={p.paint} min={0} max={1} step={0.05} optional onCommit={(v) => put("brush strokes", { paint: v })} />
+      <NumField label="Paper texture" value={p.paper} min={0} max={1} step={0.05} optional onCommit={(v) => put("paper texture", { paper: v })} />
+      <NumField label="Tilt-shift" value={p.tiltShift} min={0} max={1} step={0.05} optional onCommit={(v) => put("tilt-shift", { tiltShift: v })} />
     </>;
   } else if (raw && id === "fog") {
     const f = fogBase(w, sceneCameraBase(doc).background)!;
@@ -1351,9 +1376,20 @@ function MaterialFields({ obj, set }: { obj: SceneObject; set: (label: string, p
   const rim = m.rim ? (m.rim === true ? {} : m.rim) : undefined;
   return <>
     <h5>Look</h5>
-    <SelectField label="Material" value={type} options={own ? ["keep", "standard", "toon", "unlit"] : ["standard", "toon", "unlit"]}
-      labels={{ keep: "Its own (from the file / script)", standard: "Standard", toon: "Toon", unlit: "Unlit" }} onCommit={(v) => put("material", { type: v === deflt ? undefined : v as SceneMaterialType })} />
+    {/* Scene Phase 10 (#365): this object's style preset instead of the scene's, or none. */}
+    <SelectField label="Style" value={typeof obj.style === "string" ? obj.style : ""} options={["", "none", ...SCENE_STYLES]} labels={{ "": "The scene's", none: "None (its own material)", ...Object.fromEntries(SCENE_STYLES.map((s) => [s, SCENE_STYLE_PRESETS[s].label])) }}
+      onCommit={(v) => set(v ? "object style" : "scene style", { style: (v || undefined) as SceneObject["style"] })} />
+    <SelectField label="Material" value={type} options={own ? ["keep", "standard", "toon", "cel", "unlit"] : ["standard", "toon", "cel", "unlit"]}
+      labels={{ keep: "Its own (from the file / script)", standard: "Standard", toon: "Toon", cel: "Cel (anime)", unlit: "Unlit" }} onCommit={(v) => put("material", { type: v === deflt ? undefined : v as SceneMaterialType })} />
     {type === "toon" && <NumField label="Toon bands" value={m.steps ?? 3} min={2} max={8} step={1} onCommit={(v) => put("toon bands", { steps: v === 3 ? undefined : v })} />}
+    {type === "cel" && <>
+      <NumField label="Light edge" value={m.threshold ?? 0.5} min={0} max={1} step={0.01} onCommit={(v) => put("cel edge", { threshold: v === 0.5 ? undefined : v })} />
+      <NumField label="Edge softness" value={m.softness ?? 0.03} min={0} max={0.5} step={0.01} onCommit={(v) => put("cel softness", { softness: v === 0.03 ? undefined : v })} />
+      <ColorField label="Shadow colour" value={m.shadowColor ?? "#5a5470"} onCommit={(v) => put("cel shadow colour", { shadowColor: v })} />
+      <NumField label="Face shading (face / head meshes)" value={m.face ?? 0} min={0} max={1} step={0.05} onCommit={(v) => put("face shading", { face: v || undefined })} />
+    </>}
+    {type !== "unlit" && <NumField label="Painted texture" value={m.grain ?? 0} min={0} max={1} step={0.05} onCommit={(v) => put("painted texture", { grain: v || undefined })} />}
+    {type !== "unlit" && <CheckField label="Flat (faceted) shading" value={m.flat === true} onCommit={(v) => put("flat shading", { flat: v || undefined })} />}
     {type !== "unlit" && <ColorField label="Glow (emissive)" value={m.emissive ?? "#000000"} onCommit={(v) => put("glow", { emissive: v === "#000000" ? undefined : v })} />}
     {type !== "unlit" && m.emissive && <NumField label="Glow strength" value={m.emissiveIntensity ?? 1} min={0} max={100} step={0.1} onCommit={(v) => put("glow strength", { emissiveIntensity: v === 1 ? undefined : v })} />}
     <CheckField label="Outline" value={!!outline} onCommit={(v) => put(v ? "outline" : "no outline", { outline: v ? true : undefined })} />
@@ -1728,11 +1764,16 @@ function WorldFields({ obj, set }: { obj: SceneObject; set: (label: string, patc
       <ListField label="Scale range" value={spec.scale as number | number[] | undefined ?? [0.8, 1.2]} hint="min, max" onCommit={(v) => put("scale", { scale: v })} />
       {n("wind", "Sway in the wind", 0, { min: 0, max: 4, step: 0.1 })}{n("vary", "Shade variation", 0.15, { min: 0, max: 1, step: 0.05 })}
       <CheckField label="Keep off other objects and water" value={spec.avoid !== false} onCommit={(v) => put("avoid", { avoid: v ? undefined : false })} />
+      {/* Scene Phase 10 (#365): swaying shadows and outlines; simpler far copies. */}
+      <CheckField label="Shadows and outlines sway too" value={spec.fullSway === true} onCommit={(v) => put("full sway", { fullSway: v || undefined })} />
+      <NumField label="Simpler copies beyond (units)" value={objOrUndef(spec.lod)?.simplify as number | undefined} min={0.1} step={1} optional
+        onCommit={(v) => { const lod = { ...(objOrUndef(spec.lod) ?? {}), simplify: v }; const keep = Object.values(lod).some((x) => x !== undefined); put("simpler far copies", { lod: keep ? Object.fromEntries(Object.entries(lod).filter(([, x]) => x !== undefined)) : undefined }); }} />
     </>}
     {kind === "water" && <>
       {Array.isArray(spec.path) ? n("width", "Width", 1.6, { min: 0.1, step: 0.1 }) : <ListField label="Size" value={spec.size as number | number[] | undefined ?? [8, 8]} hint="w, d" onCommit={(v) => put("size", { size: v })} />}
       {c("color", "Colour", "#3fa7c9")}{c("deep", "Deep colour", "#1d5f8a")}{c("foam", "Foam", "#ffffff")}
       {n("waves", "Ripples", 0.5, { min: 0, max: 1, step: 0.05 })}{n("speed", "Flow speed", 0.6, { step: 0.1 })}
+      {n("shore", "Shoreline foam (units)", 0, { min: 0, max: 20, step: 0.1 })}
     </>}
     {kind === "particles" && <>
       <SelectField label="Preset" value={String(spec.preset ?? "dust")} options={[...PARTICLE_PRESETS]} onCommit={(v) => put("particle preset", { preset: v })} />
