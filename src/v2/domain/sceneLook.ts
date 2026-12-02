@@ -15,8 +15,13 @@
  */
 import type { SceneEase, Vec3 } from "./scene";
 
-export type SceneMaterialType = "standard" | "toon" | "unlit" | "keep";
-export const SCENE_MATERIALS: readonly SceneMaterialType[] = ["standard", "toon", "unlit", "keep"];
+/**
+ * Scene Phase 10 (#365): "cel" — anime cel shading: one light band edge (`threshold`, `softness`), tinted shadows
+ * (`shadowColor`, also for cast shadows) and face shadow control (`face`: meshes named like "face" / "head" shade by
+ * the head's facing instead of their normals, so a face takes one clean shadow line).
+ */
+export type SceneMaterialType = "standard" | "toon" | "cel" | "unlit" | "keep";
+export const SCENE_MATERIALS: readonly SceneMaterialType[] = ["standard", "toon", "cel", "unlit", "keep"];
 export interface SceneOutline { color?: string; width?: number }
 export interface SceneRim { color?: string; strength?: number; power?: number }
 export interface SceneMaterial {
@@ -30,9 +35,32 @@ export interface SceneMaterial {
   emissiveIntensity?: number;
   outline?: boolean | SceneOutline;
   rim?: boolean | SceneRim;
+  /** Scene Phase 10 (#365), cel only: where light turns to shadow, 0–1 (default 0.5). */
+  threshold?: number;
+  /** Cel only: how soft the band edge is, 0–0.5 (default 0.03). */
+  softness?: number;
+  /** Cel only: the colour shadows take (multiplies the surface; default "#9a8fb8", a cool lavender). */
+  shadowColor?: string;
+  /** Cel only: face shadow control 0–1 for meshes named like "face" / "head" (default 0). */
+  face?: number;
+  /** Painted texture 0–1: brushy breaks in colour and in the light's edge (standard, toon, cel; default 0). */
+  grain?: number;
+  /** Flat (faceted) shading: the low-poly look (default false). */
+  flat?: boolean;
 }
 
 export interface SceneShadow { mapSize?: number; bias?: number; normalBias?: number; radius?: number; area?: number }
+/** Scene Phase 10 (#365): a point light's glow in the air (light fog around a lamp). */
+export interface SceneHalo { size?: number; strength?: number }
+/**
+ * Scene Phase 10 (#365): how shadows are filtered: "pcf" (default, as before), "pcfsoft" (smoother edges) or "vsm"
+ * (blurred by each light's shadow.radius: the softest).
+ */
+export type SceneShadowType = "pcf" | "pcfsoft" | "vsm";
+export const SCENE_SHADOW_TYPES: readonly SceneShadowType[] = ["pcf", "pcfsoft", "vsm"];
+export interface SceneShadows { type?: SceneShadowType }
+/** Scene Phase 10 (#365): light shafts from the sun (or the brightest directional light) through bright gaps. */
+export interface SceneGodRays { strength?: number; decay?: number; density?: number; threshold?: number }
 export type SceneFogType = "linear" | "exp2";
 export interface SceneFog { type?: SceneFogType; color?: string; near?: number; far?: number; density?: number }
 export interface SceneSky { elevation?: number; azimuth?: number; turbidity?: number; rayleigh?: number; mieCoefficient?: number; mieDirectionalG?: number; light?: string }
@@ -58,6 +86,14 @@ export interface ScenePost {
   dof?: boolean | SceneDof;
   ssao?: boolean | SceneSsao;
   aa?: SceneAA;
+  /** Scene Phase 10 (#365): god rays (light shafts). */
+  godRays?: boolean | SceneGodRays;
+  /** Painterly brush strokes (a Kuwahara filter), 0–1. */
+  paint?: number;
+  /** Paper / canvas texture over the picture, 0–1. */
+  paper?: number;
+  /** Tilt-shift: blur away from the middle band (a miniature look), 0–1. */
+  tiltShift?: number;
 }
 export interface SceneExport { supersample?: number }
 
@@ -77,7 +113,7 @@ export interface SceneLookCall {
   label: string;
   description: string;
   /** For "post": the effect that must be declared for the call to show (bloom, dof). */
-  needs?: "bloom" | "dof" | "ssao";
+  needs?: "bloom" | "dof" | "ssao" | "godRays" | "paint" | "paper" | "tiltShift";
 }
 const n = (prop: string, label: string, description: string, min?: number, max?: number, step = 0.05, needs?: SceneLookCall["needs"]): SceneLookCall => ({ prop, arg: "value", kind: "number", label, description, min, max, step, needs });
 export const SCENE_LIGHT_CALLS: Record<string, SceneLookCall> = {
@@ -102,6 +138,10 @@ export const SCENE_POST_CALLS: Record<string, SceneLookCall> = {
   dofFocus: n("dof.focus", "Focus distance", "Focus distance from the camera in units (needs world.post.dof): a focus pull.", 0.01, 500, 0.1, "dof"),
   dofAperture: n("dof.aperture", "Aperture", "Blur amount, 0..0.2 (larger = shallower focus).", 0, 0.2, 0.001, "dof"),
   dofMaxblur: n("dof.maxblur", "Max blur", "Largest blur, 0..0.05.", 0, 0.05, 0.001, "dof"),
+  godRays: n("godRays.strength", "God rays", "Light shaft strength, 0..3 (needs world.post.godRays).", 0, 3, 0.05, "godRays"),
+  paint: n("paint", "Brush strokes", "Painterly brush strokes, 0..1 (needs world.post.paint).", 0, 1, 0.05, "paint"),
+  paper: n("paper", "Paper texture", "Paper / canvas texture, 0..1 (needs world.post.paper).", 0, 1, 0.05, "paper"),
+  tiltShift: n("tiltShift", "Tilt-shift", "Miniature blur away from the middle, 0..1 (needs world.post.tiltShift).", 0, 1, 0.05, "tiltShift"),
 };
 export const SCENE_FOG_CALLS: Record<string, SceneLookCall> = {
   color: { prop: "color", arg: "value", kind: "color", label: "Colour", description: "Fog colour \"#rrggbb\"." },
@@ -151,7 +191,7 @@ const optObj = (checks: Record<string, (x: unknown) => string | undefined>, p: s
 /** Problems with an object's `material` (string or object). */
 export function validateMaterial(v: unknown, p: string, err: Report) {
   if (typeof v === "string") { if (!SCENE_MATERIALS.includes(v as SceneMaterialType)) err(p, `must be one of ${SCENE_MATERIALS.map((s) => `"${s}"`).join(", ")} or { type, steps, outline, rim, … }.`); return; }
-  if (!isObj(v)) { err(p, "must be a material name (\"standard\", \"toon\", \"unlit\", \"keep\") or { type, steps, roughness, metalness, emissive, emissiveIntensity, outline, rim }."); return; }
+  if (!isObj(v)) { err(p, "must be a material name (\"standard\", \"toon\", \"cel\", \"unlit\", \"keep\") or { type, steps, roughness, metalness, emissive, emissiveIntensity, outline, rim, threshold, softness, shadowColor, face, grain, flat }."); return; }
   fields(v, p, err, {
     type: enumCheck(SCENE_MATERIALS),
     steps: (x) => (num(x) && Number.isInteger(x) && x >= 2 && x <= 8 ? undefined : "must be a whole number from 2 to 8."),
@@ -159,7 +199,16 @@ export function validateMaterial(v: unknown, p: string, err: Report) {
     emissive: colorCheck, emissiveIntensity: numCheck(0, 100),
     outline: optObj({ color: colorCheck, width: numCheck(0, 1) }, `${p}.outline`, err),
     rim: optObj({ color: colorCheck, strength: numCheck(0, 10), power: numCheck(0.1, 16) }, `${p}.rim`, err),
+    threshold: numCheck(0, 1), softness: numCheck(0, 0.5), shadowColor: colorCheck, face: numCheck(0, 1), grain: numCheck(0, 1),
+    flat: (x) => (typeof x === "boolean" ? undefined : "must be true or false."),
   });
+}
+
+/** Scene Phase 10 (#365): whether a post effect is declared (true, an object or a number), so its pass is built. */
+export function postHas(post: unknown, needs: string): boolean {
+  if (!isObj(post)) return false;
+  const x = post[needs];
+  return x === true || isObj(x) || num(x);
 }
 
 /** Problems with a light's Phase 1 fields (groundColor, lookAt, shadow). */
@@ -173,6 +222,11 @@ export function validateLightLook(l: Record<string, unknown>, p: string, err: Re
     }, `${p}.shadow`, err)(l.shadow);
     if (why) err(`${p}.shadow`, why);
     else if (l.shadow !== false && l.type !== "directional" && l.type !== "point") warn(`${p}.shadow`, "only directional and point lights cast shadows.");
+  }
+  if (l.halo !== undefined) {
+    const why = optObj({ size: numCheck(0.05, 50), strength: numCheck(0, 5) }, `${p}.halo`, err)(l.halo);
+    if (why) err(`${p}.halo`, why);
+    else if (l.halo !== false && l.type !== "point") warn(`${p}.halo`, "only a point light (a lamp) has a halo.");
   }
 }
 
@@ -219,7 +273,13 @@ export function validateWorldLook(w: Record<string, unknown>, files: Record<stri
       dof: optObj({ focus: numCheck(0.01, 500), aperture: numCheck(0, 0.2), maxblur: numCheck(0, 0.05) }, "world.post.dof", err),
       ssao: optObj({ radius: numCheck(0.01, 64), minDistance: numCheck(0, 1), maxDistance: numCheck(0, 1) }, "world.post.ssao", err),
       aa: enumCheck(SCENE_AAS),
+      godRays: optObj({ strength: numCheck(0, 3), decay: numCheck(0.8, 1), density: numCheck(0.1, 2), threshold: numCheck(0, 4) }, "world.post.godRays", err),
+      paint: numCheck(0, 1), paper: numCheck(0, 1), tiltShift: numCheck(0, 1),
     });
+  }
+  if (w.shadows !== undefined) {
+    if (!isObj(w.shadows)) err("world.shadows", "must be { \"type\": \"pcf\" | \"pcfsoft\" | \"vsm\" }.");
+    else fields(w.shadows, "world.shadows", err, { type: enumCheck(SCENE_SHADOW_TYPES) });
   }
   if (w.export !== undefined) {
     if (!isObj(w.export)) err("world.export", "must be { \"supersample\": 1 | 2 | 3 | 4 }.");
@@ -256,6 +316,10 @@ export interface ScenePostState {
   dof?: { focus: number; aperture: number; maxblur: number };
   ssao?: { radius: number; minDistance: number; maxDistance: number };
   aa: SceneAA;
+  godRays?: { strength: number; decay: number; density: number; threshold: number };
+  paint?: number;
+  paper?: number;
+  tiltShift?: number;
 }
 export interface SceneFogState { type: SceneFogType; color: string; near: number; far: number; density: number }
 export interface SceneSkyState { elevation: number; azimuth: number; turbidity: number; rayleigh: number; mieCoefficient: number; mieDirectionalG: number; light?: string }
@@ -268,7 +332,7 @@ export function postBase(w: Record<string, unknown>): ScenePostState | undefined
   const p = isObj(w.post) ? w.post : undefined;
   if (!p) return undefined;
   const v3 = (v: unknown, d: Vec3, min: number, max: number): Vec3 => (isVec3(v) && v.every((c) => c >= min && c <= max) ? [v[0], v[1], v[2]] : d);
-  const bloom = sub(p.bloom), dof = sub(p.dof), ssao = sub(p.ssao);
+  const bloom = sub(p.bloom), dof = sub(p.dof), ssao = sub(p.ssao), rays = sub(p.godRays);
   return {
     toneMapping: SCENE_TONE_MAPPINGS.includes(p.toneMapping as SceneToneMapping) ? p.toneMapping as SceneToneMapping : isObj(w.sky) ? "aces" : "none",
     exposure: pick(p.exposure, 1, 0, 8), contrast: pick(p.contrast, 1, 0, 3), saturation: pick(p.saturation, 1, 0, 3),
@@ -278,6 +342,11 @@ export function postBase(w: Record<string, unknown>): ScenePostState | undefined
     ...(dof ? { dof: { focus: pick(dof.focus, 6, 0.01, 500), aperture: pick(dof.aperture, 0.01, 0, 0.2), maxblur: pick(dof.maxblur, 0.01, 0, 0.05) } } : {}),
     ...(ssao ? { ssao: { radius: pick(ssao.radius, 0.5, 0.01, 64), minDistance: pick(ssao.minDistance, 0.001, 0, 1), maxDistance: pick(ssao.maxDistance, 0.1, 0, 1) } } : {}),
     aa: SCENE_AAS.includes(p.aa as SceneAA) ? p.aa as SceneAA : "fxaa",
+    // Scene Phase 10 (#365): only when declared (old scenes keep exactly their state).
+    ...(rays ? { godRays: { strength: pick(rays.strength, 0.6, 0, 3), decay: pick(rays.decay, 0.96, 0.8, 1), density: pick(rays.density, 0.8, 0.1, 2), threshold: pick(rays.threshold, 0.6, 0, 4) } } : {}),
+    ...(num(p.paint) ? { paint: pick(p.paint, 0, 0, 1) } : {}),
+    ...(num(p.paper) ? { paper: pick(p.paper, 0, 0, 1) } : {}),
+    ...(num(p.tiltShift) ? { tiltShift: pick(p.tiltShift, 0, 0, 1) } : {}),
   };
 }
 export function fogBase(w: Record<string, unknown>, background: string): SceneFogState | undefined {
@@ -318,12 +387,15 @@ export function getLookProp(state: Record<string, unknown>, prop: string): unkno
 export function lookStructure(w: unknown, objects: unknown): unknown {
   const world = isObj(w) ? w : {};
   const post = isObj(world.post) ? world.post : undefined;
+  // Scene Phase 10 (#365): the new passes and the shadow filter join the key only when used (old keys unchanged).
+  const extra = post ? (["godRays", "paint", "paper", "tiltShift"] as const).filter((k) => postHas(post, k)) : [];
   return [
-    post ? [post.toneMapping ?? null, post.aa ?? null, !!sub(post.bloom), !!sub(post.dof), !!sub(post.ssao)] : null,
+    post ? [post.toneMapping ?? null, post.aa ?? null, !!sub(post.bloom), !!sub(post.dof), !!sub(post.ssao), ...(extra.length ? [extra.join()] : [])] : null,
     isObj(world.fog) ? world.fog.type ?? "linear" : null,
     isObj(world.sky) ? 1 : 0,
     isObj(world.environment) ? world.environment : null,
     Array.isArray(objects) ? objects.map((o) => (isObj(o) ? o.material ?? null : null)) : null,
+    ...(isObj(world.shadows) ? [world.shadows.type ?? null] : []),
   ];
 }
 

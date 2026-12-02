@@ -29,11 +29,13 @@ import { glbInfoOfDataUrl } from "./glb";
 import { isAssetRefValue, sceneFileTable, validateSceneAssets } from "./sceneAssets";
 import { scriptCodeOf, scriptParamsProblem, scriptProblems, type SceneScriptParams } from "./sceneScriptCode";
 import {
-  fogBase, getLookProp, lookValueProblem, postBase, SCENE_LOOK_CALLS, SCENE_LOOK_IDS, setLookProp, skyBase, SUN_DISTANCE, sunDirection,
+  fogBase, getLookProp, lookValueProblem, postBase, postHas, SCENE_LOOK_CALLS, SCENE_LOOK_IDS, setLookProp, skyBase, SUN_DISTANCE, sunDirection,
   validateLightLook, validateMaterial, validateWorldLook,
   type SceneEnvironment, type SceneExport, type SceneFog, type SceneFogState, type SceneLightState, type SceneLookTarget, type SceneMaterial,
   type SceneMaterialType, type ScenePost, type ScenePostState, type SceneShadow, type SceneSky, type SceneSkyState,
+  type SceneHalo, type SceneShadows,
 } from "./sceneLook";
+import { styledDoc, validateStyles, type SceneStyleName } from "./sceneStyle";
 import {
   autoRig, BUILTIN_CLIPS, blendYaw, blinkAt, expressionsProblem, floorPath, HUMAN_BONES, pathPoints, SCENE_CHARACTER_CALLS, SCENE_EXPRESSIONS,
   visemeKeysProblem, visemesAt, visemesFromText, walkProfile,
@@ -65,11 +67,12 @@ export const SCENE_LIGHTS: readonly SceneLightType[] = ["ambient", "hemisphere",
  * `groundColor` (hemisphere), `lookAt` (where a directional light aims, default the origin) and `shadow` (directional
  * and point lights: true or { mapSize, bias, normalBias, radius, area }).
  */
-export interface SceneLight { id?: string; type: SceneLightType; color?: string; intensity?: number; position?: Vec3; groundColor?: string; lookAt?: Vec3; shadow?: boolean | SceneShadow }
+export interface SceneLight { id?: string; type: SceneLightType; color?: string; intensity?: number; position?: Vec3; groundColor?: string; lookAt?: Vec3; shadow?: boolean | SceneShadow; /** Scene Phase 10 (#365): a lamp's glow in the air. */ halo?: boolean | SceneHalo }
 /** The default camera's start. Scene Phase 3 (#352): `lens` (focal length, sensor, focus, f-stop) instead of fov. */
 export interface SceneCamera { fov?: number; position?: Vec3; lookAt?: Vec3; lens?: SceneLens }
 /** Scene Phase 1 (#350): fog, sky, environment, post and export are optional (domain/sceneLook.ts). */
-export interface SceneWorld { background?: string; camera?: SceneCamera; /** Scene Phase 3: more cameras, each with an id. */ cameras?: SceneCameraDef[]; lights?: SceneLight[]; fog?: SceneFog; sky?: SceneSky; environment?: SceneEnvironment; post?: ScenePost; export?: SceneExport; /** Scene Phase 5 (#354): wind for swaying scatters and drifting particles. */ wind?: SceneWind }
+export interface SceneWorld { background?: string; camera?: SceneCamera; /** Scene Phase 3: more cameras, each with an id. */ cameras?: SceneCameraDef[]; lights?: SceneLight[]; fog?: SceneFog; sky?: SceneSky; environment?: SceneEnvironment; post?: ScenePost; export?: SceneExport; /** Scene Phase 5 (#354): wind for swaying scatters and drifting particles. */ wind?: SceneWind;
+  /** Scene Phase 10 (#365): a one-word style preset (domain/sceneStyle.ts) and the shadow filter. */ style?: SceneStyleName; shadows?: SceneShadows }
 
 /** Base properties every object has (the evaluator's output per object). */
 export interface SceneProps { position: Vec3; rotation: Vec3; scale: Vec3; visible: boolean; opacity: number; color: string }
@@ -131,6 +134,8 @@ export interface SceneObject {
    * outline, rim } (domain/sceneLook.ts). A Script object opts in by having one.
    */
   material?: SceneMaterialType | SceneMaterial;
+  /** Scene Phase 10 (#365): this object's style preset instead of the scene's (world.style), or "none" to opt out. */
+  style?: SceneStyleName | "none";
   /**
    * Scene Phase 2 (#351): a humanoid character — the built-in mannequin (no model), a VRM model or a humanoid GLB —
    * with walkTo / runTo, turnTo, lookAt (head and eyes), sit / stand, gesture, expression, speak, pickUp / drop and
@@ -413,6 +418,7 @@ export function validateScene(raw: unknown): SceneIssue[] {
   });
   validateAnimations(raw as unknown as SceneDoc, files, err, warn);
   validateLibrary(raw.library, files, err, warn);
+  validateStyles(raw, err, warn);
   if (raw.shots !== undefined) validateShots(raw as unknown as SceneDoc, err, warn);
   // events
   if (raw.events !== undefined) {
@@ -694,8 +700,7 @@ function validateLookEvent(doc: SceneDoc, e: SceneEvent, kind: SceneLookTarget, 
   const own = (w as Record<string, unknown>)[kind];
   if (!isObj(own)) { warn(`${p}.obj`, `The scene has no world.${kind}, so this event changes nothing.`); return; }
   if (kind === "post" && c.needs) {
-    const x = own[c.needs];
-    if (!(x === true || isObj(x))) warn(`${p}.call`, `world.post.${c.needs} is off, so "${e.call}" changes nothing.`);
+    if (!postHas(own, c.needs)) warn(`${p}.call`, `world.post.${c.needs} is off, so "${e.call}" changes nothing.`);
   }
 }
 
@@ -1684,7 +1689,9 @@ function groundSnap(doc: SceneDoc, o: SceneObject, p: Vec3): Vec3 {
  * The scene at clip-local second `t`: camera and every object's base properties. Pure and deterministic: the result
  * depends only on `doc` and `t`. Invalid events and fields are skipped (see `validateScene` for the messages).
  */
-export function stateAt(doc: SceneDoc, t: number): SceneState {
+export function stateAt(source: SceneDoc, t: number): SceneState {
+  // Scene Phase 10 (#365): a style preset fills in the look it sets (the same document when there is none).
+  const doc = styledDoc(source);
   const plan = planOf(doc);
   const time = num(t) ? Math.max(0, t) : 0;
   const objs = (Array.isArray(doc.objects) ? doc.objects : []).filter((o) => isObj(o) && typeof o.id === "string" && o.id !== SCENE_CAMERA);
