@@ -356,7 +356,8 @@ export function placeSceneAsset(doc: SceneDoc, info: SceneAssetInfo, o: PlaceOpt
       const obj: SceneObject = {
         id, model: r.file, size, position: atOf(o.at) ?? [0, 0, 0], ...(num(o.turn) && o.turn ? { rotation: [0, o.turn, 0] as Vec3 } : {}),
         ...(o.name ? { name: o.name } : { name: info.title }),
-        ...(info.kind === "character" ? { character: {} } : { material: { type: "toon" as const, steps: 3 } }),
+        // Scene Phase 9 (#364): a placed character acts (feet planted, eyes leading the head).
+        ...(info.kind === "character" ? { character: { acting: true } } : { material: { type: "toon" as const, steps: 3 } }),
       };
       d = { ...d, objects: [...(Array.isArray(d.objects) ? d.objects : []), obj] };
       if (info.kind === "character") notes.push(`"${id}" is a rigged character: walkTo / sit / gesture work, and library clips (search_assets kind "animation") play on it.`);

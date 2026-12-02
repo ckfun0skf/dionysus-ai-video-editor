@@ -168,3 +168,24 @@ describe("storyboard → sequence", () => {
     expect((filmSequence({ template: "village-street", shots: [" | "] }) as { error: string }).error).toContain("shots[0]");
   });
 });
+
+describe("Scene Phase 9 (#364): the Phase 9 benchmark shot", () => {
+  const SHOT = {
+    template: "village-street", characters: CAST,
+    action: "Hero walks happily to Elder. Hero says to Elder \"Good evening! What a lovely night.\" Elder says to Hero \"It is. The fireflies are out.\" Hero laughs. Hero walks to the lantern, turns to camera, smiles and waves.",
+    camera: "wide → medium two-shot → full shot following → medium shot", mood: "dusk fading to night",
+  };
+  it("acts every beat, the two talk and listen, and the turn faces the camera that shows it", () => {
+    const r = filmShot(SHOT);
+    if ("error" in r) throw new Error(r.error);
+    expect(r.report.skipped).toBeUndefined();
+    const ev = r.doc.events!;
+    const calls = ev.map((e) => `${e.obj}.${e.call}`);
+    expect(calls).toEqual(expect.arrayContaining(["hero.mood", "hero.speak", "elder.speak", "elder.gesture", "hero.gesture", "hero.turnTo", "hero.expression"]));
+    expect(ev.filter((e) => e.call === "gesture").map((e) => `${e.obj}:${(e.args as { clip: string }).clip}`)).toEqual(expect.arrayContaining(["hero:talk", "elder:listen", "elder:talk", "hero:listen", "hero:laugh", "hero:wave"]));
+    const turn = ev.find((e) => e.obj === "hero" && e.call === "turnTo")!;
+    const cam = stateAt(r.doc, turn.at + (turn.dur ?? 0.6)).camera.position;
+    expect(turn.args!.target).toEqual(cam.map((x) => Math.round(x * 1000) / 1000));
+    expect(validateScene(r.doc).filter((i) => i.level === "error")).toEqual([]);
+  });
+});

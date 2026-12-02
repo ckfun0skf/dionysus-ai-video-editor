@@ -16,6 +16,7 @@ import { cameraSubjects, checkScene, projectPoint, reviewTimes, type SceneCheck 
 import { SCENE_LOOK_IDS } from "./sceneLook";
 import type { SceneShotSize } from "./sceneCamera";
 import { floorPath, walkProfile } from "./sceneCharacter";
+import { walkSpeedOf } from "./sceneActing";
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -151,8 +152,7 @@ export function eventSpan(doc: SceneDoc, e: SceneEvent): number {
   if ((e.call === "walkTo" || e.call === "runTo") && isObj(e.args) && Array.isArray(e.args.path) && e.args.path.length) {
     const from = stateAt(doc, e.at).objects.find((o) => o.id === e.obj)?.position;
     if (!from) return 2;
-    const speed = num(e.args.speed) && e.args.speed > 0 ? e.args.speed : e.call === "runTo" ? 3.6 : 1.3;
-    return walkProfile(floorPath(from, e.args.path as Vec3[]).len, speed).total;
+    return walkProfile(floorPath(from, e.args.path as Vec3[]).len, walkSpeedOf(e.args, e.call === "runTo")).total;
   }
   return 0;
 }

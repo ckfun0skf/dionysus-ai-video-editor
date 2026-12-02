@@ -69,7 +69,10 @@ describe("Scene Phase 2 (#351): helpers", () => {
     for (let i = 0; i < sr; i++) s[i] = (i < sr / 2 ? 0.8 : 0.01) * Math.sin((2 * Math.PI * 220 * i) / sr);
     const keys = visemesFromEnergy(audioVisemeFrames(s, sr), 0.01);
     expect(keys.length).toBeGreaterThan(5);
-    expect(keys.every((k) => k[0] < 0.55)).toBe(true);
+    // The mouth opens in the loud half only, then releases (Phase 9) and closes with a weight-0 key.
+    expect(keys.every((k) => k[0] < 0.8)).toBe(true);
+    expect(keys.filter((k) => k[0] > 0.55).every((k) => k[2] < 0.5)).toBe(true);
+    expect(keys[keys.length - 1][2]).toBe(0);
     expect(["oh", "ou"]).toContain(keys[3][1]); // a low tone: rounded lips
     expect(visemesFromEnergy(audioVisemeFrames(s, sr), 0.01)).toEqual(keys);
   });
@@ -95,7 +98,7 @@ describe("Scene Phase 2: validation", () => {
     expect(ev({ call: "speak", args: { visemes: [[0.1, "aa", 1], [0.2, "zz", 1]] } })[0]).toMatch(/visemes: has an item that is not/);
     expect(ev({ call: "pickUp", args: { object: "ann" } })).toEqual(["events[0].args.object: A character can't be picked up."]);
     expect(ev({ call: "play", args: { clip: "talk", loop: "once" } })).toEqual([]);
-    expect(ev({ call: "walkTo", args: { path: [1, 0, 0], extra: 1 } })).toEqual(["events[0].args.extra: walkTo takes path, speed."]);
+    expect(ev({ call: "walkTo", args: { path: [1, 0, 0], extra: 1 } })).toEqual(["events[0].args.extra: walkTo takes path, speed, mood."]);
     // A non-character keeps the old rules: lookAt turns the object, play needs a model.
     expect(errors(doc([{ at: 0, obj: "cup", call: "play", args: { clip: "wave" } }]))[0]).toMatch(/has no model/);
     // The library: a readable GLB with animations.
@@ -199,7 +202,7 @@ describe("Scene Phase 2: editing, agents and pages", () => {
     expect(calls).toEqual(expect.arrayContaining(["walkTo", "runTo", "turnTo", "lookAt", "sit", "stand", "gesture", "expression", "speak", "pickUp", "drop", "play", "stop", "moveTo"]));
     expect(calls).not.toContain("color");
     expect(sceneCalls(d, "cup").map((c) => c.call)).toContain("lookAt");
-    expect(sceneCallArgs(d, "bob", "walkTo").map((f) => f.kind)).toEqual(["points", "number"]);
+    expect(sceneCallArgs(d, "bob", "walkTo").map((f) => f.kind)).toEqual(["points", "number", "select"]); // path, speed, mood
     expect(sceneCallArgs(d, "bob", "lookAt")[0]).toMatchObject({ kind: "target", camera: true });
     expect(defaultCallArgs(d, "bob", "walkTo", 0)).toEqual({ path: [[0, 0, 2]] });
     expect(defaultCallArgs(d, "bob", "lookAt", 0)).toEqual({ target: "camera" });
@@ -207,7 +210,8 @@ describe("Scene Phase 2: editing, agents and pages", () => {
     expect(callTweens(d, "bob", "speak")).toBe(true);
     expect(sceneTracks(d).find((t) => t.id === "bob")).toMatchObject({ kind: "character", detail: "character" });
     expect(sceneClipInfo(d, "walk")).toMatchObject({ stride: 1.3, length: 1, known: true });
-    expect(Object.keys(BUILTIN_CLIPS)).toEqual(["idle", "walk", "run", "wave", "nod", "point", "talk", "sit"]);
+    expect(Object.keys(BUILTIN_CLIPS).slice(0, 8)).toEqual(["idle", "walk", "run", "wave", "nod", "point", "talk", "sit"]);
+    expect(Object.keys(BUILTIN_CLIPS).length).toBe(34); // + the Phase 9 acting library
   });
 
   it("agent tools: a mannequin from add_scene_object, character events, the animation library", () => {

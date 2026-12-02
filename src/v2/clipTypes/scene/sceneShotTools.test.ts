@@ -93,7 +93,7 @@ describe("Scene Phase 8: film_sequence", () => {
     for (let i = 1; i < pls.length; i++) expect(pls[i].startTicks).toBe(pls[i - 1].startTicks + pls[i - 1].durationTicks);
     e.undo();
     expect(Object.values(e.getState().project.assets).filter((x) => x.kind === "scene")).toHaveLength(0);
-  });
+  }, 20000); // Phase 9: four acting shots, each filmed and reviewed
   it("storyboard: true films the storyboard's scene shots as new versions of their scene assets, cast from their references", async () => {
     const sb = {
       format: "dionysus.storyboard/1", version: "3.1", meta: { title: "Evening", aspect: "16:9" },

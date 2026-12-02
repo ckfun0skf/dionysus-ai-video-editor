@@ -18,6 +18,8 @@ import {
 } from "./sceneEdit";
 import { SCENE_LOOK_IDS } from "./sceneLook";
 import { BUILTIN_CLIP_NAMES, SCENE_CHARACTER_CALLS } from "./sceneCharacter";
+import { CLIP_ROLES } from "./sceneClips";
+import { SCENE_MOODS } from "./sceneActing";
 import { SCENE_CAMERA_RIGS } from "./sceneCamera";
 import { moveSceneEventTo } from "./sceneRetime";
 import { addSceneScript, removeSceneScript, SCENE_SCRIPT_TEMPLATES, sceneScriptCode, setSceneScriptCode, setSceneScriptParams } from "./sceneScript";
@@ -633,6 +635,8 @@ export function sceneObjectsForAgent(doc: SceneDoc) {
     // Scene Phase 2 (#351): character calls (objects with "character"), the built-in clips and the library.
     characterCalls: Object.keys(SCENE_CHARACTER_CALLS),
     clips: { builtIn: BUILTIN_CLIP_NAMES, library: Object.keys(isObj(doc.animations) ? doc.animations : {}) },
+    // Scene Phase 9 (#364): the acting vocabulary — clips by role and the moods (mood call, walkTo mood, character.mood).
+    acting: { clipRoles: CLIP_ROLES, moods: [...SCENE_MOODS] },
     // Scene Phase 3 (#352): every camera (start pose, lens, calls) and the shots.
     cameras: sceneCameraDefs(doc).map((c) => ({ id: c.id, ...(c.name ? { name: c.name } : {}), fov: c.fov, position: c.position, lookAt: c.target, ...(c.lens ? { lens: c.lens } : {}) })),
     cameraRigCalls: Object.keys(SCENE_CAMERA_RIGS),

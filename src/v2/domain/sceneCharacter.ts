@@ -19,9 +19,14 @@
  *   expression       facial expressions (happy, angry, sad, surprised, relaxed, blink, visemes) tween like properties
  *   speak            lip sync: visemes from the text over the duration, or precomputed visemes (from an audio file)
  *   pickUp / drop    hold an object in a hand (it follows the hand bone) and put it down
- * Blinking is automatic (seeded by the object's id) unless `blink: false`.
+ *   mood             (Phase 9) a mood picks the walk / idle / talk variants, a posture and the face together
+ *   reach / give     (Phase 9) a hand reaches, touches, points at or holds a target (arm IK); hand an object over
+ * Blinking is automatic (seeded by the object's id) unless `blink: false`. Phase 9 (#364) `acting` adds foot planting
+ * on the ground and terrain, turn steps, eyes leading the head, small eye movements and the expressive face.
  */
 import type { SceneLoop, Vec3 } from "./scene";
+import { actingClips } from "./sceneClips";
+import type { SceneActing, SceneMood } from "./sceneActing";
 
 /** The common humanoid rig (VRM 1.0 bone names); the first group is required for a GLB rig. */
 export const HUMAN_BONES = [
@@ -34,8 +39,11 @@ export const REQUIRED_BONES: readonly HumanBone[] = ["hips", "spine", "head", "l
 /** Bones an upper-body layer (gesture) may move. */
 export const UPPER_BONES: readonly HumanBone[] = ["spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye", "leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand", "rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand"];
 
-/** Expressions (VRM presets); visemes are aa, ih, ou, ee, oh. */
-export const SCENE_EXPRESSIONS = ["happy", "angry", "sad", "surprised", "relaxed", "blink", "aa", "ih", "ou", "ee", "oh"] as const;
+/**
+ * Expressions: the VRM presets (visemes are aa, ih, ou, ee, oh) and, Scene Phase 9 (#364), blended expressions
+ * (laugh, worried, tired, thinking, disgusted, shy, smirk, determined) that mix the presets (sceneActing.ts).
+ */
+export const SCENE_EXPRESSIONS = ["happy", "angry", "sad", "surprised", "relaxed", "blink", "aa", "ih", "ou", "ee", "oh", "laugh", "worried", "tired", "thinking", "disgusted", "shy", "smirk", "determined"] as const;
 export type SceneExpression = (typeof SCENE_EXPRESSIONS)[number];
 export const SCENE_VISEMES = ["aa", "ih", "ou", "ee", "oh"] as const;
 export type SceneViseme = (typeof SCENE_VISEMES)[number];
@@ -52,6 +60,13 @@ export interface SceneCharacter {
   blink?: boolean;
   /** Expressions from 0 s, 0–1. */
   expressions?: Partial<Record<SceneExpression, number>>;
+  /**
+   * Scene Phase 9 (#364): the acting performance — feet planted on the ground and terrain, turn steps, eyes leading
+   * the head, the expressive face. true, or { feet, ground, eyes, face, turn } (each default true). Off when absent.
+   */
+  acting?: boolean | SceneActing;
+  /** Scene Phase 9: the mood from 0 s (a `mood` event changes it): picks the walk, idle and talk variants and the face. */
+  mood?: SceneMood;
 }
 /** A library clip: an animation in a GLB of `files`, retargeted onto any humanoid. */
 export interface SceneAnimationEntry { file: string; clip?: string; rig?: "auto" | Partial<Record<HumanBone, string>>; stride?: number; loop?: SceneLoop; length?: number; mask?: "full" | "upper" }
@@ -173,6 +188,8 @@ export const BUILTIN_CLIPS: Record<string, BuiltinClip> = {
     hips: k([0, 0, -0.43, -0.08], [1, 0, -0.43, -0.08]),
   },
 };
+// Scene Phase 9 (#364): the acting library (walks with mood, idles, conversation, reactions, objects, sitting).
+Object.assign(BUILTIN_CLIPS, actingClips(BUILTIN_CLIPS));
 /** The built-in clip names. */
 export const BUILTIN_CLIP_NAMES = Object.keys(BUILTIN_CLIPS);
 
@@ -211,14 +228,17 @@ export function autoRig(nodeNames: readonly string[]): { rig: Partial<Record<Hum
 export interface SceneCharacterCall { arg: string; description: string; tweens: boolean }
 /** The character calls (on objects with `character`). `lookAt` here moves the head and eyes (turnTo turns the body). */
 export const SCENE_CHARACTER_CALLS: Record<string, SceneCharacterCall> = {
-  walkTo: { arg: "path", tweens: false, description: "Walk along points [[x, y, z], …] (or one point) at speed m/s (default 1.3); the walk cycle is speed-matched and the body turns along the way." },
+  walkTo: { arg: "path", tweens: false, description: "Walk along points [[x, y, z], …] (or one point) at speed m/s (default 1.3); the walk cycle is speed-matched and the body turns along the way. mood (happy, tired, sneaky, hurried …) picks the walk variant and its speed." },
   runTo: { arg: "path", tweens: false, description: "Like walkTo with the run cycle (default 3.6 m/s)." },
   turnTo: { arg: "target", tweens: true, description: "Turn the body to an object id, a point [x, y, z] or an angle in degrees (yaw), over dur (default 0.6 s)." },
   lookAt: { arg: "target", tweens: true, description: "Head and eyes look at an object id, a point or \"camera\" (followed as it moves); weight 0–1 (0 = look ahead again), blending over dur." },
-  sit: { arg: "seat", tweens: true, description: "Move to a seat (an object id or [x, y, z]) and sit, over dur (default 0.8 s); facing: degrees or an object id." },
+  sit: { arg: "seat", tweens: true, description: "Move to a seat (an object id or [x, y, z]) and sit, over dur (default 0.8 s); facing: degrees or an object id; pose: upright (default), relaxed or forward." },
   stand: { arg: "dur", tweens: true, description: "Stand up from sitting, over dur (default 0.8 s)." },
-  gesture: { arg: "clip", tweens: true, description: "Play a clip on the upper body (wave, nod, point, talk or a library clip) over walking or idling; dur (default the clip's length), fade (default 0.25 s)." },
-  expression: { arg: "value", tweens: true, description: "Set expressions { happy, angry, sad, surprised, relaxed, blink, aa, ih, ou, ee, oh: 0–1 }, tweening over dur." },
+  gesture: { arg: "clip", tweens: true, description: "Play a clip on the upper body over walking or idling: wave, nod, shake, shrug, laugh, surprise, point, talk (its mood variant), talkExcited, talkAngry, listen, think, crossArms, handsOnHips, handOver or a library clip; dur (default the clip's length), fade (default 0.25 s)." },
+  expression: { arg: "value", tweens: true, description: "Set expressions { happy, angry, sad, surprised, relaxed, blink, aa, ih, ou, ee, oh, and blended: laugh, worried, tired, thinking, disgusted, shy, smirk, determined: 0–1 }, tweening over dur." },
+  mood: { arg: "value", tweens: true, description: "Set the mood (neutral, happy, sad, angry, nervous, tired, sneaky, hurried, excited, calm, proud, shy, thoughtful, surprised, bored): the walk, idle and talk variants, the posture and the face change together, blending over dur (default 0.5 s)." },
+  reach: { arg: "target", tweens: true, description: "Reach a hand to a target (an object id, [x, y, z] or a character) with arm IK: mode touch (default), point or hold; hand right (default) or left; weight 0–1 (0 = let go), blending over dur (default 0.4 s)." },
+  give: { arg: "object", tweens: false, description: "Hand a held object to another character (to): both reach out, it changes hands 0.6 s in and the receiver holds it." },
   speak: { arg: "text", tweens: true, description: "Lip sync over dur seconds: visemes from the text (spread over dur), or visemes [[seconds, viseme, weight], …] (e.g. from an audio file)." },
   pickUp: { arg: "object", tweens: false, description: "Hold an object in a hand (hand: right or left); it follows the hand until dropped." },
   drop: { arg: "object", tweens: false, description: "Put a held object down at position [x, y, z] (default in front of the character, on the floor)." },
@@ -406,15 +426,23 @@ export function expressionsProblem(v: unknown): string | undefined {
  */
 export function visemesFromEnergy(frames: readonly [number, number, number][], hop: number): SceneVisemeKey[] {
   if (!frames.length || !(hop > 0)) return [];
-  const peak = Math.max(1e-6, ...frames.map((f) => f[0]));
+  let peak = 1e-6;
+  for (const f of frames) if (f[0] > peak) peak = f[0];
   const out: SceneVisemeKey[] = [];
   const every = Math.max(1, Math.round(0.05 / hop));
+  // Scene Phase 9 (#364): the opening follows the energy with a quick attack and a slower release (jaws don't snap
+  // shut between frames), the shape keeps the last one unless the band shares clearly change (hysteresis), and a
+  // weight-0 key closes the mouth where a sound ends, so the crossfading lip sync closes between words.
+  let open = 0, shape: SceneViseme = "aa", wasOpen = false;
   for (let i = 0; i < frames.length; i += every) {
     const [rms, low, high] = frames[i];
-    const open = Math.min(1, Math.max(0, (rms / peak - 0.12) / 0.6));
-    if (open < 0.05) continue;
-    const v: SceneViseme = high > 0.45 ? (high > 0.6 ? "ee" : "ih") : low > 0.65 ? (low > 0.8 ? "ou" : "oh") : "aa";
-    out.push([+(i * hop).toFixed(3), v, +open.toFixed(2)]);
+    const target = Math.min(1, Math.max(0, (rms / peak - 0.12) / 0.6));
+    open += (target - open) * (target > open ? 0.75 : 0.45);
+    const want: SceneViseme = high > 0.45 ? (high > 0.6 ? "ee" : "ih") : low > 0.65 ? (low > 0.8 ? "ou" : "oh") : "aa";
+    if (want !== shape && (Math.abs(high - 0.5) > 0.08 || Math.abs(low - 0.72) > 0.08 || !wasOpen)) shape = want;
+    if (open < 0.05) { if (wasOpen) out.push([+(i * hop).toFixed(3), shape, 0]); wasOpen = false; continue; }
+    out.push([+(i * hop).toFixed(3), shape, +open.toFixed(2)]);
+    wasOpen = true;
   }
   return out;
 }
