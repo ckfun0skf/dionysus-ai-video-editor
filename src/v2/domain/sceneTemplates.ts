@@ -21,6 +21,7 @@ import {
 } from "./sceneStage";
 import type { SceneShotAngle, SceneShotHeight, SceneShotSize } from "./sceneCamera";
 import { addWorldPiece, setSceneWind } from "./sceneWorldEdit";
+import { SCENE_STYLES, setSceneStyle, styleNameOf } from "./sceneStyle";
 import { findSceneAsset, placeSceneAsset, sceneAssetRefs, projectAssetId, useSceneBlock, type SceneLibraryStore } from "./sceneAssets";
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -118,6 +119,8 @@ export interface TemplateOverrides {
   blocking?: string;
   /** Re-seeds the world scatters (another arrangement of the same kinds). */
   seed?: number;
+  /** Scene Phase 10 (#365): a style preset (anime | painterly | arcane | storybook | diorama, or a word for one). */
+  style?: string;
 }
 
 export interface TemplateReport {
@@ -679,6 +682,7 @@ export function templateOverridesProblem(o: Record<string, unknown>): string | u
   for (const k of ["timeOfDay", "timeTo"] as const) if (o[k] !== undefined && !(TIMES_OF_DAY as readonly unknown[]).includes(o[k])) return `"${k}" must be one of ${TIMES_OF_DAY.join(", ")}.`;
   if (o.palette !== undefined && !(SCENE_PALETTES as readonly unknown[]).includes(o.palette)) return `"palette" must be one of ${SCENE_PALETTES.join(", ")}.`;
   if (o.post !== undefined && !(SCENE_POST_PRESETS as readonly unknown[]).includes(o.post)) return `"post" must be one of ${SCENE_POST_PRESETS.join(", ")}.`;
+  if (o.style !== undefined && !styleNameOf(o.style)) return `"style" must be one of ${SCENE_STYLES.join(", ")} (or a word for one).`;
   if (o.durationSec !== undefined && !(num(o.durationSec) && o.durationSec > 0 && o.durationSec <= 600)) return '"durationSec" must be seconds (0–600).';
   if (o.seed !== undefined && !num(o.seed)) return '"seed" must be a number.';
   if (o.name !== undefined && typeof o.name !== "string") return '"name" must be text.';
@@ -714,6 +718,7 @@ export function sceneFromTemplate(ref: unknown, o: TemplateOverrides = {}, lib?:
   let d = mood.doc;
   notes.push(...mood.notes);
   d = { ...d, name: o.name ?? (t.kind === "builtin" ? t.spec.title : d.name ?? t.title) };
+  if (o.style !== undefined) { const st = setSceneStyle(d, o.style); if ("error" in st) return st; d = st.doc; }
   let beats: string[] | undefined, skipped: TemplateReport["skipped"];
   if (o.blocking) {
     const b = blockAction(d, { text: o.blocking, at: 0.5 });
