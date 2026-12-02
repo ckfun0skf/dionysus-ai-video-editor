@@ -815,6 +815,88 @@ with the hands while the other looks back, listens and nods; *points at X* aims 
 **Editor**: a character's **Acting** check box (and its parts) and **Mood**; the event form has `mood`, `reach`,
 `give`, the walk's mood and the sit pose; the expression fields list the blended expressions.
 
+## Style presets and rendering polish (Scene Phase 10, #365)
+
+A style is one word. `world.style` names a preset that sets the materials, outlines, rim light, cel and face shading,
+grading, post-processing, shadow filter, lamp halos, water shorelines and scatter sway together. Every field is
+optional: a scene without `style` (and without the new fields below) is drawn exactly as before, and every effect is
+still a pure function of the scene and `t`.
+
+```json
+{ "world": { "style": "anime", "lights": [ … ], "post": { "exposure": 0.9 } },
+  "objects": [ { "id": "sign", "shape": "box", "material": { "emissive": "#ffaa33" } },
+               { "id": "statue", "model": "statue.glb", "style": "none" } ] }
+```
+
+| Preset | Look |
+|---|---|
+| `anime` | Genshin-like: crisp `cel` shading with cool tinted shadows, clean ink outlines, soft face shading, saturated colour, bloom and god rays, soft PCF shadows |
+| `painterly` | BotW-like: wide soft light bands, blue shadows, painted grain and brush strokes (`post.paint`), gentle contrast, blurred (VSM) shadows, light shafts |
+| `arcane` | Arcane-like: textured painted surfaces, hard high-contrast light with deep blue shadows and warm orange rims, heavy outlines, canvas texture (`post.paper`), grain and vignette |
+| `storybook` | a picture book: pastel banded toon light, thin brown outlines, warm very soft shadows, watercolour-paper texture, warm vignette |
+| `diorama` | a tabletop miniature: flat faceted shading, saturated toy colours, soft-edged shadows and a tilt-shift blur |
+
+**How a preset combines with the scene** (`domain/sceneStyle.ts`, `styledDoc`): the stored scene keeps only the word,
+so changing it restyles everything.
+
+- **Materials** by kind of object: shapes and models, characters (cel with face shading), terrain and scatters each get
+  the preset's material. The preset's shading style (type, bands, outline, rim, cel fields, grain, flat) replaces the
+  object's — so a template's toon house look restyles too — while the object keeps its **glow** (`emissive`,
+  `emissiveIntensity`), `roughness`, `metalness` and an `unlit` or `keep` type. Water, particles and Script objects keep
+  their own look (a Script object with its own `style` takes the preset).
+- **An object's `style`**: another preset for that object, or `"none"` for exactly its own material. It works without a
+  scene style too.
+- **Post**: exposure, depth of field, SSAO and bloom stay the scene's (they are tuned to its light); contrast,
+  saturation, gamma and gain multiply; lift adds; vignette and grain take the larger; tone mapping and anti-aliasing are
+  the preset's; god rays, brush strokes, paper and tilt-shift are the scene's when it sets them (`godRays: false` turns
+  the preset's off), else the preset's.
+- **Lights**: shadow-casting lights without a `shadow.radius` get the preset's; point lights without `halo` get its halo.
+  **Water** without `shore` gets its shoreline; **scatters** without `fullSway` get it (all presets but `diorama`).
+  `world.shadows` (when the scene sets none) is the preset's filter.
+
+Templates and one-call shots take it too: `use_template { style }`, `film_shot { style }` (or a style word in the mood:
+"dusk, anime cel"), `film_sequence { style }` for every shot. Words for the presets: *anime cel, Genshin-like,
+cel-shaded* → anime; *painterly, painted, BotW-like, Zelda, Ghibli, gouache* → painterly; *Arcane-like, graphic novel*
+→ arcane; *storybook, picture book, watercolour* → storybook; *diorama, low-poly, miniature, tilt-shift* → diorama.
+
+**New fields** (each optional; usable without a preset):
+
+| Field | Notes |
+|---|---|
+| `material.type: "cel"` | anime cel shading: one light band edge, shadows tinted by `shadowColor` (cast shadows join the band and take the tint) |
+| `material.threshold` | cel: where light turns to shadow, 0–1 (default 0.5) |
+| `material.softness` | cel: the band edge's softness, 0–0.5 (default 0.03) |
+| `material.shadowColor` | cel: the colour shadows take (multiplies the surface; default `"#5a5470"`) |
+| `material.face` | cel: face shadow control 0–1 on meshes named like *face* / *head* (the mannequin's head, a VRM's face): they shade by the head's facing (skinned too) instead of their normals, so the face takes one clean shadow line and no self-shadow blotches |
+| `material.grain` | painted texture 0–1 (standard, toon, cel): brushy breaks in the colour and the light's edge, fixed in world space |
+| `material.flat` | `true`: flat (faceted) shading |
+| `light.halo` | point lights: `true` or `{ size (units, default 1.2), strength 0–5 (default 0.8) }` — a glow in the air around the lamp (light fog) that follows the light's colour and intensity every frame |
+| `world.shadows` | `{ type: "pcf" (default, as before) \| "pcfsoft" \| "vsm" }` — `vsm` blurs each shadow by its light's `shadow.radius` (the softest) |
+| `world.post.godRays` | `true` or `{ strength 0–3 (0.6), decay 0.8–1 (0.96), density 0.1–2 (0.8), threshold 0–4 (0.75) }` — light shafts from the sun (the sky's, else the first aimed directional light) through bright gaps; they fade as the sun leaves the frame or sets |
+| `world.post.paint` | 0–1: painterly brush strokes (a Kuwahara filter) |
+| `world.post.paper` | 0–1: paper / canvas texture over the picture |
+| `world.post.tiltShift` | 0–1: blur away from the middle band (a miniature look) |
+| `water.shore` | units (default 0 = off): a depth-aware shoreline — foam where anything (banks, rocks, legs, piers) meets the water and colour that deepens with the real depth below the surface, from a depth pre-pass of the scene |
+| `scatter.fullSway` | `true`: shadows and outlines sway with the copies (and copies draw the material's outline) |
+| `scatter.lod.simplify` | units: chunks of copies farther than this from the camera draw a simpler mesh (vertex clustering); `lod.detail` 2–32 grid cells across the model (default 6). `lod.distance` (Phase 5 culling) is now optional when `simplify` is given |
+
+**Animated**: events on `"post"` take `godRays` (its strength), `paint`, `paper` and `tiltShift` when declared.
+
+**Validation**: unknown preset words are errors with a suggestion (*"anime cel" → did you mean "anime"?*); an object's
+`"none"` without a scene style, a halo on a light that is not a point light, and `lod.simplify` not nearer than
+`lod.distance` are warnings.
+
+**Rendering cost** (the benchmark shot, Chrome, 1280×720 frames on the development machine): see
+`docs/v2/benchmark/phase10-timing.md` — the style passes stay within the export budget stated there.
+
+**Editor**: Scene › Look has **Style** (with the preset's description) and **Shadow filter**; Post has god rays, brush
+strokes, paper and tilt-shift; a point light has **Halo**; an object's Look has **Style**, the **Cel (anime)** material
+with its light edge, softness, shadow colour and face shading, **Painted texture** and **Flat shading**; water has
+**Shoreline foam**; a scatter has **Shadows and outlines sway too** and **Simpler copies beyond**.
+
+**Agent tools**: `set_scene_world { style, shadows }`, `set_scene_light { halo }`, `set_scene_object { props: { style,
+material: { type: "cel", … } } }`, `use_template { style }`, `film_shot { style }`, `film_sequence { style }`.
+
 ## Validation
 
 `validateScene` reports errors and warnings with JSON paths (`events[3].args.value: must be [x, y, z] numbers.`):
