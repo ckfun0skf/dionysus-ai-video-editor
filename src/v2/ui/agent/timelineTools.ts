@@ -5,10 +5,11 @@
  * audio clipping / silence (the export audio mix).
  */
 import { audioClipAsset } from "../audioClipAsset";
+import { runSamplerPackTool } from "./samplerPackTools";
 import { blobText } from "../AssetPreview";
 import { bindingRefsOf } from "../CleanupDialog";
 import { captureFrameAt, storePickedFrame } from "../storyboard/frameCapture";
-import { lumaStats, captions, cleanup, clipVersion, DEFAULT_SOURCE, INPUT_TYPES, readManifest, resolveSource, versionOf, codePresetId, codeRoleIssue, transitions, audioOutputOf, board, chain, edit as editDomain, mergeLayer, ops, promote, findPlacement, slip, subs, newId, audioClipPrompt, parseAudioClip, runtimeAiLinks, panToAzimuth, positionErrors, secondsToTicks, TICKS_PER_SECOND, timelineReview, text as T, words as W, type Placement, type Project } from "../../domain";
+import { lumaStats, captions, cleanup, clipVersion, DEFAULT_SOURCE, INPUT_TYPES, readManifest, resolveSource, versionOf, codePresetId, codeRoleIssue, transitions, audioOutputOf, board, chain, edit as editDomain, mergeLayer, ops, promote, findPlacement, slip, subs, newId, audioClipPrompt, parseAudioClip, runtimeAiLinks, panToAzimuth, positionErrors, secondsToTicks, TICKS_PER_SECOND, timelineReview, text as T, words as W, samplerRefIssues, withPackFallbacks, type Placement, type Project } from "../../domain";
 
 import { getPreset, listPresets } from "../../registry";
 import { tracking, sourceAt, ticksToSeconds, masking, motion, storyPaths, type Box, type MotionTrack, type NamedTrack, type TrackMask } from "../../domain";
@@ -235,6 +236,7 @@ export async function runTimelineTool(engine: Engine, source: FrameSource | unde
     return { ok: true, changed, text: changed ? JSON.stringify(clips.length === 1 ? clips[0] : clips, null, 1) : `No change. ${JSON.stringify(clips)}` };
   };
   switch (name) {
+    case "list_sampler_packs": case "import_sampler_pack": case "delete_sampler_pack": return runSamplerPackTool(engine, name, a, blobs, io);
     case "get_timeline": return { ok: true, changed: false, text: JSON.stringify(timelineReview.timelineJson(project()), null, 1) };
     // P62 (#312): media and storyboard JSON from URLs, without driving the UI.
     case "attach_asset_version": case "attach_asset_versions": return runAttachTool(engine, blobs, name, a, io);
@@ -453,19 +455,21 @@ export async function runTimelineTool(engine: Engine, source: FrameSource | unde
     }
     case "list_unused_assets": {
       const plan = cleanup.cleanupPlan(project(), blobs ? await bindingRefsOf(project(), blobs) : []);
-      return { ok: true, changed: false, text: JSON.stringify({ unused: plan.unused.map((u) => ({ assetId: u.assetId, name: u.name, kind: u.kind })), oldVersions: plan.oldVersions.map((o) => ({ assetId: o.assetId, versionId: o.versionId, name: o.name, version: o.index + 1, createdAt: o.createdAt })) }) };
+      return { ok: true, changed: false, text: JSON.stringify({ unused: plan.unused.map((u) => ({ assetId: u.assetId, name: u.name, kind: u.kind })), oldVersions: plan.oldVersions.map((o) => ({ assetId: o.assetId, versionId: o.versionId, name: o.name, version: o.index + 1, createdAt: o.createdAt })), ...(plan.packs.length ? { instrumentPacks: plan.packs.map((k) => ({ packId: k.packId, name: k.name, kb: Math.round(k.bytes / 1024) })) } : {}) }) };
     }
     case "delete_assets": {
       const ids = Array.isArray(a.assetIds) ? a.assetIds.filter((x): x is string => typeof x === "string") : [];
       const vs = Array.isArray(a.versions) ? a.versions.filter((x): x is { assetId: string; versionId: string } => !!x && typeof x === "object" && typeof (x as { assetId?: unknown }).assetId === "string" && typeof (x as { versionId?: unknown }).versionId === "string") : [];
-      if (!ids.length && !vs.length) return fail('Pass "assetIds" and/or "versions" from list_unused_assets.');
+      const packs = Array.isArray(a.samplerPacks) ? a.samplerPacks.filter((x): x is string => typeof x === "string").map((x) => x.replace(/^asset:/, "")) : [];
+      if (!ids.length && !vs.length && !packs.length) return fail('Pass "assetIds", "versions" and/or "samplerPacks" from list_unused_assets.');
       const refs = blobs ? await bindingRefsOf(project(), blobs) : [];
       const plan = cleanup.cleanupPlan(project(), refs);
       const badA = ids.filter((id) => !plan.unused.some((u) => u.assetId === id));
       const badV = vs.filter((v) => !plan.oldVersions.some((o) => o.assetId === v.assetId && o.versionId === v.versionId));
-      if (badA.length || badV.length) return fail(`Not removable (missing, in use, or the selected version): ${[...badA, ...badV.map((v) => `${v.assetId}/${v.versionId}`)].join(", ")}. Call list_unused_assets.`);
-      if (!engine.dispatch(cmd.cleanupProject(ids, vs, refs), "delete_assets")) return fail("Nothing was removed.");
-      return { ok: true, changed: true, text: JSON.stringify({ removedAssets: ids.length, removedVersions: vs.length }) };
+      const badP = packs.filter((id) => !plan.packs.some((k) => k.packId === id));
+      if (badA.length || badV.length || badP.length) return fail(`Not removable (missing, in use, or the selected version): ${[...badA, ...badV.map((v) => `${v.assetId}/${v.versionId}`), ...badP.map((id) => `asset:${id}`)].join(", ")}. Call list_unused_assets.`);
+      if (!engine.dispatch(cmd.cleanupProject(ids, vs, refs, packs), "delete_assets")) return fail("Nothing was removed.");
+      return { ok: true, changed: true, text: JSON.stringify({ removedAssets: ids.length, removedVersions: vs.length, ...(packs.length ? { removedInstrumentPacks: packs.length } : {}) }) };
     }
     case "set_blank_color": {
       const id = needClip(); if (typeof id !== "string") return id;
@@ -482,8 +486,11 @@ export async function runTimelineTool(engine: Engine, source: FrameSource | unde
       const raw = a.json; if (raw === undefined) return fail('"json" is required.');
       const r = parseAudioClip(typeof raw === "string" ? raw : JSON.stringify(raw));
       if (!r.ok) return fail(`Audio clip JSON rejected: ${r.issues.filter((i) => i.level === "error").map((i) => `${i.path ? `${i.path}: ` : ""}${i.message}`).join("; ")}`);
+      // #347: a project pack the project doesn't have is an error here (in the editor the track plays its fallback).
+      const packIssues = samplerRefIssues(r.clip, project().samplerPacks);
+      if (packIssues.length) return fail(`Audio clip JSON rejected: ${packIssues.map((i) => `${i.path}: ${i.message}`).join("; ")} list_sampler_packs lists the packs; import_sampler_pack adds one.`);
       if (!blobs) return fail("Audio can only be created in the editor (no media store here).");
-      const asset = await audioClipAsset(blobs, r.clip);
+      const asset = await audioClipAsset(blobs, withPackFallbacks(r.clip, project().samplerPacks));
       const at = Math.max(0, n("atSec") ?? 0);
       const id = newId("plc");
       return edit([cmd.importAsset(asset), cmd.addAssetToTimeline(asset.id, secondsToTicks(at), undefined, id)], id);

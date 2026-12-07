@@ -68,6 +68,7 @@ export function presetsJson(site = DEFAULT_SITE_URL): string {
       format: AUDIO_CLIP_FORMAT, spec: aiLinks(site).audioClipSpec, usedFor: 'audio assets with "source": "json"',
       instruments: INSTRUMENTS, drums: DRUMS, sfx: SFX,
       samplers: SAMPLER_PACKS.map((p) => ({ id: p.id, name: p.name, description: p.description, range: p.range, kind: p.kind })),
+      userSamplerPacks: '"sampler": "asset:<id>" plays a pack imported into the project (with "samplerFallback": a built-in id, played where the pack is missing)',
       reverbTypes: REVERB_TYPES,
       params: { synth: SYNTH_PARAMS, sampler: SAMPLER_PARAMS, noise: NOISE_PARAMS, sfx: SFX_PARAMS },
       templates: AUDIO_TEMPLATES.map((t) => ({ id: t.id, name: t.name, description: t.description })),

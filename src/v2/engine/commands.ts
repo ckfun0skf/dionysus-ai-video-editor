@@ -19,6 +19,7 @@ import * as chain from "../domain/chain";
 import * as transitions from "../domain/transitions";
 import { codeAssetOf, codeRoleIssue } from "../domain/codeRoles";
 import * as cleanupOps from "../domain/cleanup";
+import { removeSamplerPack, samplerPackUsers, setSamplerPack, type ProjectSamplerPack } from "../domain/samplerUserPacks";
 import * as clipVersion from "../domain/clipVersion";
 import * as tracking from "../domain/tracking";
 import { canMask, maskErrors, type ClipMask } from "../domain/mask";
@@ -154,9 +155,24 @@ export const setClipInput = (id: string, name: string, source: string | undefine
 });
 
 /** P38: Clean up project — remove unused media and old versions (only those the plan lists). One undo step. */
-export const cleanupProject = (assetIds: string[], versions: { assetId: string; versionId: string }[], bindingRefs: string[] = []): Command => ({
+export const cleanupProject = (assetIds: string[], versions: { assetId: string; versionId: string }[], bindingRefs: string[] = [], packIds: string[] = []): Command => ({
   label: "Clean up project",
-  apply: (p) => cleanupOps.applyCleanup(p, assetIds, versions, bindingRefs),
+  apply: (p) => cleanupOps.applyCleanup(p, assetIds, versions, bindingRefs, packIds),
+});
+
+/** #347: add (or replace) a sampler pack in the project. One undo step. */
+export const addSamplerPack = (pack: ProjectSamplerPack): Command => ({
+  label: `Import instrument ${pack.name}`,
+  apply: (p) => setSamplerPack(p, pack),
+});
+/** #347: remove a sampler pack; refused (throws) while an audio clip plays it. */
+export const deleteSamplerPack = (id: string): Command => ({
+  label: "Remove instrument pack",
+  apply: (p) => {
+    const users = samplerPackUsers(p, id);
+    if (users.length) throw new Error(`The pack is used by ${users.map((u) => `"${u.name}"`).join(", ")}; change or delete those audio clips first.`);
+    return removeSamplerPack(p, id);
+  },
 });
 
 /** P38: rename a track (layer). Bindings keep working: they store the track id. */

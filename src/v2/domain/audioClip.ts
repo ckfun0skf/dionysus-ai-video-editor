@@ -4,6 +4,7 @@
  * what the timeline, the storyboard and export play. Pure data + parse/validate; rendering lives in render/audioClip.
  */
 import { SAMPLER_IDS, type SamplerId } from "./samplerPacks";
+import { isUserPackRef, USER_PACK_PREFIX, type SamplerRef } from "./samplerUserPacks";
 
 export const AUDIO_CLIP_FORMAT = "dionysus.audioclip/1" as const;
 
@@ -35,8 +36,10 @@ export interface ClipTrack {
   instrument: Instrument;
   /** sfx tracks: which generator. */
   sfx?: SfxId;
-  /** sampler tracks: which recorded instrument pack (samplerPacks.ts). */
-  sampler?: SamplerId;
+  /** sampler tracks: which recorded instrument pack: a built-in id (samplerPacks.ts) or "asset:<id>", a pack imported into the project (#347). */
+  sampler?: SamplerRef;
+  /** #347: the built-in pack an "asset:<id>" track plays when the project doesn't have that pack. */
+  samplerFallback?: SamplerId;
   notes?: ClipNote[];
   events?: ClipEvent[];
   volume?: number;
@@ -234,9 +237,18 @@ export function parseAudioClip(input: string | unknown): ParseResult {
       else out.sfx = t.sfx as SfxId;
     } else if (t.sfx !== undefined) warn(`${p}.sfx`, '"sfx" only applies to instrument "sfx"; ignored.');
     if (inst === "sampler") {
-      if (!SAMPLER_IDS.includes(t.sampler as SamplerId)) err(`${p}.sampler`, `A sampler track needs "sampler": one of ${SAMPLER_IDS.join(", ")}.`);
-      else out.sampler = t.sampler as SamplerId;
-    } else if (t.sampler !== undefined) warn(`${p}.sampler`, '"sampler" only applies to instrument "sampler"; ignored.');
+      if (SAMPLER_IDS.includes(t.sampler as SamplerId) || isUserPackRef(t.sampler)) out.sampler = t.sampler as SamplerRef;
+      else if (typeof t.sampler === "string" && t.sampler.startsWith(USER_PACK_PREFIX)) err(`${p}.sampler`, `"${t.sampler}" is not a valid pack ref: "asset:" + the pack id (lower-case letters, digits, "-", "_").`);
+      else err(`${p}.sampler`, `A sampler track needs "sampler": one of ${SAMPLER_IDS.join(", ")}, or "asset:<id>" for a pack imported into the project.`);
+      if (t.samplerFallback !== undefined) {
+        if (!isUserPackRef(t.sampler)) warn(`${p}.samplerFallback`, '"samplerFallback" only applies to an "asset:<id>" pack; ignored.');
+        else if (!SAMPLER_IDS.includes(t.samplerFallback as SamplerId)) err(`${p}.samplerFallback`, `"samplerFallback" must be a built-in pack: one of ${SAMPLER_IDS.join(", ")}.`);
+        else out.samplerFallback = t.samplerFallback as SamplerId;
+      }
+    } else {
+      if (t.sampler !== undefined) warn(`${p}.sampler`, '"sampler" only applies to instrument "sampler"; ignored.');
+      if (t.samplerFallback !== undefined) warn(`${p}.samplerFallback`, '"samplerFallback" only applies to instrument "sampler"; ignored.');
+    }
     const v = rng(`${p}.volume`, t.volume, 0, 1, undefined, "volume"); if (v !== undefined) out.volume = v;
     const pan = rng(`${p}.pan`, t.pan, -1, 1, undefined, "pan"); if (pan !== undefined) out.pan = pan;
     if (t.mute === true) out.mute = true;
@@ -304,7 +316,7 @@ export function parseAudioClip(input: string | unknown): ParseResult {
         if (Object.keys(params).length) out.params = params;
       }
     }
-    for (const k of Object.keys(t)) if (!["id", "name", "instrument", "sfx", "sampler", "notes", "events", "volume", "pan", "mute", "fx", "params"].includes(k)) warn(`${p}.${k}`, `Unknown track field "${k}"; ignored.`);
+    for (const k of Object.keys(t)) if (!["id", "name", "instrument", "sfx", "sampler", "samplerFallback", "notes", "events", "volume", "pan", "mute", "fx", "params"].includes(k)) warn(`${p}.${k}`, `Unknown track field "${k}"; ignored.`);
     return [out];
   });
   for (const k of Object.keys(raw)) if (!["format", "name", "tempo", "tempoMap", "stepsPerBeat", "steps", "duration", "seed", "volume", "master", "tracks"].includes(k)) warn(k, `Unknown field "${k}"; ignored.`);

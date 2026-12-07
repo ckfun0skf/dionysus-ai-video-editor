@@ -2132,6 +2132,7 @@
         "kind": "decay"
       }
     ],
+    "userSamplerPacks": "\"sampler\": \"asset:<id>\" plays a pack imported into the project (with \"samplerFallback\": a built-in id, played where the pack is missing)",
     "reverbTypes": [
       "room",
       "hall",

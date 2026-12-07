@@ -1,6 +1,7 @@
 /**
  * P38 (item 9): Clean up project. Unused media (checked by default) and old versions (unchecked by default), with the
  * space each frees; ✓ removes the checked items in one undo step. Files are freed by the storage clean-up at next start.
+ * #347: unused instrument packs (sampler packs no audio clip plays; unchecked by default).
  */
 import { useEffect, useMemo, useState } from "react";
 import { cleanup, readManifest, type Project } from "../domain";
@@ -33,6 +34,7 @@ export function CleanupDialog({ engine, project, blobs, onClose, onDone }: { eng
   const plan = useMemo(() => (refs ? cleanup.cleanupPlan(project, refs) : undefined), [project, refs]);
   const [assets, setAssets] = useState<Set<string>>();
   const [versions, setVersions] = useState<Set<string>>(new Set());
+  const [packs, setPacks] = useState<Set<string>>(new Set());
   useEffect(() => { if (plan && !assets) setAssets(new Set(plan.unused.map((u) => u.assetId))); }, [plan, assets]);
   useEffect(() => {
     if (!plan) return;
@@ -43,14 +45,15 @@ export function CleanupDialog({ engine, project, blobs, onClose, onDone }: { eng
   }, [plan, blobs]);
   if (!plan || !assets) return <div className="v2-cleanup" role="dialog" aria-label="Clean up project"><p className="v2-hint" role="status">Checking what the project uses…</p></div>;
   const sizeOfAsset = (u: cleanup.UnusedAsset) => u.blobKeys.reduce((s, k) => s + (sizes[k] ?? 0), 0);
-  const freed = plan.unused.filter((u) => assets.has(u.assetId)).reduce((s, u) => s + sizeOfAsset(u), 0) + plan.oldVersions.filter((o) => versions.has(`${o.assetId}/${o.versionId}`)).reduce((s, o) => s + (sizes[o.blobKey] ?? 0), 0);
-  const count = assets.size + versions.size;
+  const freed = plan.unused.filter((u) => assets.has(u.assetId)).reduce((s, u) => s + sizeOfAsset(u), 0) + plan.oldVersions.filter((o) => versions.has(`${o.assetId}/${o.versionId}`)).reduce((s, o) => s + (sizes[o.blobKey] ?? 0), 0)
+    + plan.packs.filter((k) => packs.has(k.packId)).reduce((s, k) => s + k.bytes, 0);
+  const count = assets.size + versions.size + packs.size;
   const toggle = (set: Set<string>, k: string, apply: (s: Set<string>) => void) => { const n = new Set(set); if (n.has(k)) n.delete(k); else n.add(k); apply(n); };
   const run = () => {
     const vs = plan.oldVersions.filter((o) => versions.has(`${o.assetId}/${o.versionId}`)).map((o) => ({ assetId: o.assetId, versionId: o.versionId }));
-    if (engine.dispatch(cmd.cleanupProject([...assets], vs, refs ?? []))) onDone(`Removed ${assets.size} media and ${vs.length} old version${vs.length === 1 ? "" : "s"} (Undo to restore)`);
+    if (engine.dispatch(cmd.cleanupProject([...assets], vs, refs ?? [], [...packs]))) onDone(`Removed ${assets.size} media and ${vs.length} old version${vs.length === 1 ? "" : "s"}${packs.size ? ` and ${packs.size} instrument pack${packs.size === 1 ? "" : "s"}` : ""} (Undo to restore)`);
   };
-  const empty = !plan.unused.length && !plan.oldVersions.length;
+  const empty = !plan.unused.length && !plan.oldVersions.length && !plan.packs.length;
   return (
     <div className="v2-cleanup" role="dialog" aria-label="Clean up project" onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
       <header className="v2-subimport-head">
@@ -78,6 +81,17 @@ export function CleanupDialog({ engine, project, blobs, onClose, onDone }: { eng
               </label>
             ))}
           </section>
+          {plan.packs.length > 0 && (
+            <section aria-label="Unused instrument packs">
+              <h4>Unused instrument packs <small>{plan.packs.length}</small></h4>
+              {plan.packs.map((k) => (
+                <label key={k.packId} className="v2-cleanup-row">
+                  <input type="checkbox" checked={packs.has(k.packId)} onChange={() => toggle(packs, k.packId, setPacks)} />
+                  <Ic g="♫" size={16} /><span className="v2-cleanup-name">{k.name} · asset:{k.packId}</span><small>{mb(k.bytes)}</small>
+                </label>
+              ))}
+            </section>
+          )}
         </div>
       )}
       <p className="v2-cleanup-foot" role="status">{count ? `${count} selected · frees about ${mb(freed)}` : "Nothing selected"} · Undo restores everything; files are freed after the next start.</p>

@@ -21,6 +21,7 @@ import { mixFromPlayer } from "./codeClipMix";
 import { CodeAiWizard } from "./CodeAiWizard";
 import { AudioEditor } from "./AudioEditor";
 import { audioClipAsset, storeAudioClip } from "./audioClipAsset";
+import { useSamplerPackHost, useUserPackSource } from "./SamplerPacks";
 import type { AudioClip } from "../domain";
 import { clipFileFrom } from "./htmlPackage";
 import { ExportDialog } from "./ExportDialog";
@@ -117,8 +118,11 @@ export function V2App({ openStorage }: { openStorage?: () => Promise<EditorConte
 function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwitch: (id: string) => void }) {
   // P4C: WebMCP storyboard tools, registered only while the user allows agent access and the browser has WebMCP.
   useEffect(() => connectAgentBridge(engine, storage.blobs), [engine, storage.blobs]);
+  // #347: every audio render plays the open project's imported sampler packs from its blob store.
+  useUserPackSource(engine, storage.blobs);
   const [notice, setNotice] = useState(recovery);
   const { project, canUndo, canRedo } = useEngineState(engine);
+  const packHost = useSamplerPackHost(engine, storage.blobs, project.samplerPacks);
   // P84: plugin types of this project (registered at boot; re-synced when its locks change).
   const pluginRev = usePluginRegistry();
   usePluginSync(project, storage.blobs);
@@ -1224,7 +1228,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
     else if (dt.files?.length) void importAt(Array.from(dt.files), at, trackId);
   };
   const inserting = picker === "insert";
-  const pickerEl = picker ? <MediaPicker media={projectMedia} title={inserting ? "Insert after current clip" : picker === "overlay" ? "Add overlay" : picker === "audio" || picker === "fromVideo" ? "Add audio" : picker === "stickers" ? "Add stickers" : "Add media"} lead={inserting ? "The new clip goes just after the current clip. Later clips move later, and linked layers and subtitles stay with the clips they belong to. Upload a file and it is selected here — then Insert." : undefined} confirmLabel={inserting ? "Insert" : "Add"} only={picker === "audio" || picker === "fromVideo" ? "audio" : undefined} initialTab={picker === "stickers" ? "stickers" : picker === "fromVideo" ? "fromVideo" : undefined} onClose={() => setPicker(null)} onAdd={(p) => void (inserting ? addInserted(p) : addPicked(p, picker === "overlay" || picker === "stickers" ? "overlay" : "main"))} onCreateCode={picker === "audio" || picker === "fromVideo" ? undefined : () => createCode(inserting ? "insert" : picker === "overlay" ? "overlay" : "main")} onCreateScene={picker === "audio" || picker === "fromVideo" || picker === "overlay" || inserting ? undefined : () => void createScene()} onCreateAudio={picker === "audio" || picker === "fromVideo" ? createAudio : undefined} onCreateAudioAi={picker === "audio" || picker === "fromVideo" ? openAudioAi : undefined} onAddFromVideo={picker === "audio" || picker === "fromVideo" ? (fv) => void addFromVideo(fv) : undefined} onTimeline={videoOnTimeline} onUploadVideo={picker === "audio" || picker === "fromVideo" ? uploadFromVideo : undefined} onDiscardVideo={(id) => engine.dispatch(cmd.removeAsset(id))} onAddBlank={picker === "audio" || picker === "fromVideo" || picker === "stickers" ? undefined : inserting ? insertBlank : (c) => addBlank(c, picker === "overlay" ? "overlay" : "main")} loadMedia={loadAssetBlob} pluginsTab={picker === "main" || picker === "overlay" ? plugins.pickerTab : undefined} /> : null;
+  const pickerEl = picker ? <MediaPicker media={projectMedia} title={inserting ? "Insert after current clip" : picker === "overlay" ? "Add overlay" : picker === "audio" || picker === "fromVideo" ? "Add audio" : picker === "stickers" ? "Add stickers" : "Add media"} lead={inserting ? "The new clip goes just after the current clip. Later clips move later, and linked layers and subtitles stay with the clips they belong to. Upload a file and it is selected here — then Insert." : undefined} confirmLabel={inserting ? "Insert" : "Add"} only={picker === "audio" || picker === "fromVideo" ? "audio" : undefined} initialTab={picker === "stickers" ? "stickers" : picker === "fromVideo" ? "fromVideo" : undefined} onClose={() => setPicker(null)} onAdd={(p) => void (inserting ? addInserted(p) : addPicked(p, picker === "overlay" || picker === "stickers" ? "overlay" : "main"))} onCreateCode={picker === "audio" || picker === "fromVideo" ? undefined : () => createCode(inserting ? "insert" : picker === "overlay" ? "overlay" : "main")} onCreateScene={picker === "audio" || picker === "fromVideo" || picker === "overlay" || inserting ? undefined : () => void createScene()} onCreateAudio={picker === "audio" || picker === "fromVideo" ? createAudio : undefined} onCreateAudioAi={picker === "audio" || picker === "fromVideo" ? openAudioAi : undefined} packs={picker === "audio" || picker === "fromVideo" ? packHost : undefined} onAddFromVideo={picker === "audio" || picker === "fromVideo" ? (fv) => void addFromVideo(fv) : undefined} onTimeline={videoOnTimeline} onUploadVideo={picker === "audio" || picker === "fromVideo" ? uploadFromVideo : undefined} onDiscardVideo={(id) => engine.dispatch(cmd.removeAsset(id))} onAddBlank={picker === "audio" || picker === "fromVideo" || picker === "stickers" ? undefined : inserting ? insertBlank : (c) => addBlank(c, picker === "overlay" ? "overlay" : "main")} loadMedia={loadAssetBlob} pluginsTab={picker === "main" || picker === "overlay" ? plugins.pickerTab : undefined} /> : null;
   const assetBrowser = (
     <AssetBrowser project={project} thumbs={thumbs} busy={busy} tab={btab} onTab={setBtab}
       onImport={importDialog} onFiles={(fs) => void onFiles(fs)} onAddAsset={addToTimeline} onRemoveAsset={(a) => engine.dispatch(cmd.removeAsset(a.id))}
@@ -1505,7 +1509,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
       {projects && <ProjectsDialog storage={storage} current={project} onOpen={(id) => { setProjects(false); onSwitch(id); }} onRenameCurrent={(n) => engine.dispatch(cmd.renameProject(n))} onClose={() => setProjects(false)} />}
       {exporting && <ExportDialog project={project} blobs={storage.blobs} res={res} onRes={setRes} onClose={() => setExporting(false)} />}
       {audioAi && <div className="v2-modal-back" onPointerDown={(e) => { if (e.target === e.currentTarget) setAudioAi(false); }}><AudioAiSheet onAdd={addAiAudio} onClose={() => setAudioAi(false)} /></div>}
-      {audioEdit && <AudioEditor key={audioEdit.create ? "new-audio" : audioEdit.placementId} source={audioEdit.source} create={audioEdit.create} mobile={mobile} onSave={saveAudio} onClose={() => setAudioEdit(undefined)} />}
+      {audioEdit && <AudioEditor key={audioEdit.create ? "new-audio" : audioEdit.placementId} source={audioEdit.source} create={audioEdit.create} mobile={mobile} packs={packHost} onSave={saveAudio} onClose={() => setAudioEdit(undefined)} />}
       {codeAi && <CodeAiWizard mobile={mobile} initialRole={codeAi === "overlay" ? "overlay" : "scene"} onClose={() => { setHtmlEdit({ source: newCodeClipHtml(), create: codeAi }); setCodeAi(undefined); }} onImport={(html) => { setHtmlEdit({ source: html, create: codeAi }); setCodeAi(undefined); }} />}
       {htmlEdit && (() => {
         const editPl = htmlEdit.placementId ? findPlacement(comp, htmlEdit.placementId)?.placement : undefined;
