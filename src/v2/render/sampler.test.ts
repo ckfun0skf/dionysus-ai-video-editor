@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { clearSampleCache, clipSamplesReady, crossfadeLoop, loadClipSamples, neededZones, onsetOffset, samplerNote, samplesBaseUrl, setSampleBufferFactory, type SampleLoader } from "./sampler";
+import { clearSampleCache, clipSamplesReady, crossfadeLoop, loadClipSamples, neededZones, onsetOffset, samplerNote, samplesBaseUrl, setSampleBufferFactory, trackPackKey, type SampleLoader, type UserPackSource } from "./sampler";
+import type { ProjectSamplerPack } from "../domain/samplerUserPacks";
 import { impulseSamples, IR_SPECS } from "./reverb";
 import { tailSec } from "./audioClip";
 import { AUDIO_TEMPLATES, type AudioClip } from "../domain/audioClip";
@@ -100,6 +101,49 @@ describe("sampler engine (P91)", () => {
   it("builds the samples URL from the app base", () => {
     expect(samplesBaseUrl("/dionysus/", "https://h.test/dionysus/index.html")).toBe("https://h.test/dionysus/samples/");
     expect(samplesBaseUrl("./", "https://h.test/a/b/")).toBe("https://h.test/a/b/samples/");
+  });
+});
+
+describe("user sample packs (#347)", () => {
+  const gtr: ProjectSamplerPack = {
+    id: "gtr", name: "Guitar", files: { "E2.wav": { blobKey: "sampler-pack/e2", mime: "audio/wav", bytes: 4 }, "A2.wav": { blobKey: "sampler-pack/a2", mime: "audio/wav", bytes: 4 } },
+    manifest: { format: SAMPLER_PACK_FORMAT, id: "gtr", name: "Guitar", kind: "decay", attack: 0.003, release: 0.3, gain: 1, zones: [{ file: "E2.wav", root: 40, lo: 0, hi: 42, velLo: 1, velHi: 127 }, { file: "A2.wav", root: 45, lo: 43, hi: 127, velLo: 1, velHi: 127 }] },
+    range: [40, 45], octave: 2, fallback: "harp", mapping: "names", createdAt: "",
+  };
+  const userClip = (sampler: string, fallback?: "cello"): AudioClip => ({ format: "dionysus.audioclip/1", name: "u", tempo: 120, tracks: [{ id: "g", instrument: "sampler", sampler: sampler as "piano", ...(fallback ? { samplerFallback: fallback } : {}), notes: [{ step: 0, pitch: "F2" }] }] });
+  const source = (log: string[], missing = ""): UserPackSource => ({ packs: () => ({ gtr }), blob: async (k) => { log.push(k); return k === missing ? undefined : new Blob([k]); } });
+
+  it("plays a project pack's recordings from the blob store, once per blob and sample rate", async () => {
+    clearSampleCache();
+    setSampleBufferFactory((ch, len, sr) => fakeBuffer(Array.from({ length: ch }, () => new Float32Array(len)), sr));
+    const blobs: string[] = [], urls: string[] = [];
+    const c = userClip("asset:gtr");
+    expect(clipSamplesReady(c, SR, "https://app.test/samples/", source(blobs))).toBe(false);
+    const bank = await loadClipSamples(c, SR, { ...loader(urls), userPacks: source(blobs) });
+    expect(blobs).toEqual(["sampler-pack/e2"]);
+    expect(urls).toEqual([]); // nothing fetched from the built-in packs
+    expect(bank.get(trackPackKey(c.tracks[0]))!.manifest.name).toBe("Guitar");
+    expect(clipSamplesReady(c, SR, "https://app.test/samples/", source(blobs))).toBe(true);
+    await loadClipSamples(c, SR, { ...loader(urls), userPacks: source(blobs) });
+    expect(blobs).toHaveLength(1);
+  });
+
+  it("plays the fallback built-in pack when the project doesn't have the pack (else piano)", async () => {
+    clearSampleCache();
+    setSampleBufferFactory((ch, len, sr) => fakeBuffer(Array.from({ length: ch }, () => new Float32Array(len)), sr));
+    const urls: string[] = [];
+    const none: UserPackSource = { packs: () => undefined, blob: async () => undefined };
+    const bank = await loadClipSamples(userClip("asset:gone", "cello"), SR, { ...loader(urls), userPacks: none });
+    expect(urls[0]).toBe("https://app.test/samples/cello/manifest.json");
+    expect([...bank.keys()]).toEqual(["asset:gone|cello"]);
+    urls.length = 0;
+    await loadClipSamples(userClip("asset:gone"), SR, { ...loader(urls), userPacks: none });
+    expect(urls[0]).toBe("https://app.test/samples/piano/manifest.json");
+  });
+
+  it("names the pack when a recording is missing on this device", async () => {
+    clearSampleCache();
+    await expect(loadClipSamples(userClip("asset:gtr"), SR, { ...loader([]), userPacks: source([], "sampler-pack/e2") })).rejects.toThrow(/"Guitar" instrument \(E2.wav is missing on this device\)/);
   });
 });
 

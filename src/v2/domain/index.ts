@@ -48,6 +48,7 @@ export type { VersionSaveMode, FitChoice, ApplyMediaOpts, ApplyMediaResult } fro
 export * from "./audioClip";
 export * from "./audioClipPrompt";
 export * from "./samplerPacks";
+export * from "./samplerUserPacks";
 export * from "./midiImport";
 export * from "./musicXmlImport";
 export * from "./spatial";

@@ -2127,3 +2127,11 @@ select.v2-tp-field { -webkit-appearance: none; appearance: none; padding-right: 
 .v2-track-title { display: flex; align-items: center; justify-content: center; cursor: default; }
 .v2-track-title:hover { border-color: transparent; }
 
+
+/* #347: user sample packs (Audio editor and Add audio picker). */
+.v2-pack-import { display: grid; gap: 6px; justify-items: start; }
+.v2-pack-error { color: var(--danger, #ff6b6b); }
+.v2-pack-warn { color: var(--warn, #e0b050); }
+.v2-pick-packs { display: grid; gap: 8px; margin: 4px 0 12px; }
+.v2-pick-packs > p { margin: 0; font-size: 13px; }
+.v2-pick-packlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
