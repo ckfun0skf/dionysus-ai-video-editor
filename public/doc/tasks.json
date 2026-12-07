@@ -3522,6 +3522,12 @@
           "title": "Clip type workspaces: a clip type can declare its own full editor (ClipTypeUi.workspace { label, title, icon, load }); opening such a clip (double-click on the timeline, the context menu, the inspector header button, the first phone clip tool) shows that editor alone in place of the video editor — no app header, asset browser with its Code panels, inspector, timeline or transport — with the program preview as its stage and Back to the timeline (asking to save as a new version, replace, discard or keep editing when there are unsaved changes). The host (ui/ClipWorkspaceHost.tsx) loads the editor lazily, turns the app's shortcuts off while it is open, closes it when the clip goes away and shows a Back screen if it fails to load. The 3D scene clip is the first type with a workspace (ui/SceneWorkspace.tsx); other types are unchanged. Docs: CLIP_PLUGIN_ARCHITECTURE.md §10, ADDING_CLIP_TYPES.md step 4. Tests: ui/clipWorkspace.test.tsx.",
           "status": "in_progress",
           "progress": 90
+        },
+        {
+          "id": "P104-SCENE-EDITOR-UX",
+          "title": "3D scene editor UX review (desktop 1440 and phone 375, docs/v2/ux/SCENE_EDITOR_UX_REVIEW.md with before/after screenshots): 3D scenes get their own 3D tab (asset browser and phone Add media; New 3D scene opens the editor at once) instead of living under Code; a guided Start page (choose a place, pick a style, film a shot, watch it; ticked as the scene shows them); the desktop panel shows one page at a time (Start, Place, Style, Film, Direct, World, Lights, Settings) instead of a 5,800 px column; phone tools in task order; Style cards and one-tap time of day; plain words on event blocks (Move, Turn, Fade …); the scene timeline shows cameras, people and what moves (+ N more); an Add menu by intent (people, nature, shapes, then files and code under Advanced); Shot / Arrange with a Move it in Arrange hint; the untouched demo is replaced without asking. Fixes: the playhead moves into the clip when the editor opens, the workspace preview canvas binds to the player when it mounts, the shot strip and text boxes are styled. Nothing removed (initialTab all keeps the single-column form). Tests: ui/sceneWorkspaceUx.test.tsx.",
+          "status": "in_progress",
+          "progress": 90
         }
       ]
     }

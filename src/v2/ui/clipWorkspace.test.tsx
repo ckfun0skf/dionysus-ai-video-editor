@@ -147,7 +147,7 @@ describe("P103 scene workspace: Back with unsaved changes", () => {
   it("asks to save (new version or replace), discard or keep editing; saving goes back with a toast", async () => {
     const t = await sceneApp();
     await t.openByDoubleClick();
-    await t.click(t.button(/^Add object$/));
+    await t.click(t.button(/^Add$/));
     await t.click([...t.el.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent?.trim() === "Box"));
     expect(t.q(".v2-sed-ver")!.textContent).toMatch(/edited/);
     await t.click(t.button(/^Back to the timeline$/));
@@ -162,5 +162,22 @@ describe("P103 scene workspace: Back with unsaved changes", () => {
     await settle(60);
     expect(t.q(".v2-app")!.className).not.toMatch(/is-workspace/);
     expect(t.q(".v2-toast")!.textContent).toMatch(/Scene saved as v2/);
+  });
+});
+
+describe("P104 new 3D scene", () => {
+  it("3D scenes have their own tab (not Code); New 3D scene opens the scene editor on its Start page", async () => {
+    const t = await sceneApp();
+    const tab = (name: string) => [...t.el.querySelectorAll<HTMLButtonElement>('.v2-abtabs [role="tab"]')].find((b) => b.textContent === name);
+    expect([...t.el.querySelectorAll('.v2-abtabs [role="tab"]')].map((b) => b.textContent)).toContain("3D");
+    await t.click(tab("Code"));
+    expect(t.button(/^3D scene$/)).toBeUndefined();
+    await t.click(tab("3D"));
+    expect(t.q('.v2-abbody[aria-label="3D"] .v2-tile')).toBeTruthy(); // the project's scene
+    await t.click(t.q('[data-testid="new-scene"]'));
+    expect(await t.editor()).toBeTruthy();
+    expect(t.q(".v2-app")!.className).toMatch(/is-workspace/);
+    for (let i = 0; i < 40 && !t.q('[data-testid="scene-start"]'); i++) await settle(25);
+    expect(t.q('[data-testid="scene-start"]')).toBeTruthy();
   });
 });

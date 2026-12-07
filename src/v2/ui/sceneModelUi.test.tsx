@@ -64,14 +64,21 @@ describe("P75 scene models in the UI", () => {
     act(() => root.unmount()); el.remove();
   });
 
-  it("the picker's Code tab lists the project's scenes (no preview button), and adding one gives no volume", async () => {
+  it("the picker's 3D tab lists the project's scenes (no preview button), and adding one gives no volume", async () => {
     const { e, asset } = await setup();
     const media = projectMediaList(e.getState().project);
     expect(media.map((m) => [m.kind, m.name])).toEqual([["scene", "3D scene"]]);
     const el = document.createElement("div"); document.body.appendChild(el);
     const root = createRoot(el);
     let added: unknown;
-    await act(async () => { root.render(<MediaPicker title="Add media" media={media} initialTab="code" onAdd={(p) => { added = p; }} onClose={() => undefined} loadMedia={async () => undefined} />); });
+    // P104: 3D scenes have their own tab (New 3D scene and the project's scenes); the Code tab no longer lists them.
+    await act(async () => { root.render(<MediaPicker title="Add media" media={media} initialTab="code" onAdd={() => undefined} onCreateScene={() => undefined} onClose={() => undefined} loadMedia={async () => undefined} />); });
+    expect(el.querySelector(".v2-pick-tile.kind-scene")).toBeNull();
+    expect([...el.querySelectorAll('[role="tab"]')].map((b) => b.textContent)).toEqual(["Video", "Photo", "3D", "Code", "Sticker"]);
+    await act(async () => { root.render(<MediaPicker title="Add media" media={media} initialTab="code" onAdd={(p) => { added = p; }} onCreateScene={() => undefined} onClose={() => undefined} loadMedia={async () => undefined} />); });
+    await act(async () => { [...el.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === "3D")!.click(); });
+    expect(el.querySelector('[data-testid="picker-new-scene"]')!.textContent).toMatch(/New 3D scene/);
+    expect([...el.querySelectorAll(".v2-pick-action b")].map((b) => b.textContent)).toEqual(["New 3D scene"]); // no Upload
     const tile = el.querySelector<HTMLButtonElement>(".v2-pick-tile.kind-scene")!;
     expect(tile.getAttribute("aria-label")).toBe("3D scene");
     expect(el.querySelector('[aria-label="Preview 3D scene"]')).toBeNull();

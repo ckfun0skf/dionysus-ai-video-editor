@@ -23,10 +23,10 @@ export function shotSummary(r: FilmShotReport): string {
   return [`Filmed: ${r.made} Shots: ${r.shots}.`, r.fixed.length ? `Fixed: ${r.fixed.join(" ")}` : "", r.open.length ? `Still open: ${r.open.join(" ")}` : "The review found nothing to fix.", r.skipped?.length ? `Skipped: ${r.skipped.join(" ")}` : ""].filter(Boolean).join(" ");
 }
 
-export function SceneShotSection({ doc, edit, host, all }: { doc: SceneDoc; edit: Edit; host?: SceneLibraryHost & { placement?: Placement }; all: boolean }) {
+export function SceneShotSection({ doc, edit, host, all, sample = false }: { doc: SceneDoc; edit: Edit; host?: SceneLibraryHost & { placement?: Placement }; all: boolean; /** P104: the untouched sample scene: a place is picked by default and it is replaced without asking. */ sample?: boolean }) {
   const lib = host?.project.sceneLibrary;
   const templates = useMemo(() => sceneTemplateList(lib), [lib]);
-  const [tpl, setTpl] = useState(doc.objects.length ? THIS_SCENE : templates[0].id);
+  const [tpl, setTpl] = useState(doc.objects.length && !sample ? THIS_SCENE : templates[0].id);
   const [cast, setCast] = useState(""), [action, setAction] = useState(""), [camera, setCamera] = useState("wide → slow orbit → close-up with focus pull");
   const [mood, setMood] = useState(""), [dur, setDur] = useState("");
   const [lines, setLines] = useState("");
@@ -109,7 +109,7 @@ export function SceneShotSection({ doc, edit, host, all }: { doc: SceneDoc; edit
       <label className="v2-sed-field"><span>Mood</span><input type="text" aria-label="Shot mood" placeholder="dusk fading to night" value={mood} onChange={(e) => setMood(e.target.value)} /></label>
       <label className="v2-sed-field"><span>Seconds</span><input type="number" min={1} max={600} aria-label="Shot seconds" placeholder="auto" value={dur} onChange={(e) => setDur(e.target.value)} /></label>
     </div>
-    <button type="button" className="v2-btn primary" data-testid="scene-shot-film" onClick={() => (doc.objects.length && tpl ? setAsking(true) : film())}><Ic g="camera" size={16} /> Film shot</button>
+    <button type="button" className="v2-btn primary" data-testid="scene-shot-film" onClick={() => (doc.objects.length && tpl && !sample ? setAsking(true) : film())}><Ic g="camera" size={16} /> Film shot</button>
     {t && host?.placement && <>
       <label className="v2-sed-field"><span>Sequence (one line per shot: action | camera | seconds)</span>
         <textarea aria-label="Shot sequence" rows={3} placeholder={"Ana walks to the lantern | wide → full\nAna turns to Ben and waves | medium → close-up"} value={lines} onChange={(e) => setLines(e.target.value)} />

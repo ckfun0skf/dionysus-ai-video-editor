@@ -20,7 +20,7 @@ import {
   type ScenePalette, type ScenePostPreset, type TimeOfDay,
   addLibraryAsset, addLibraryFile, addWorldPiece, particleSpec, PARTICLE_PRESETS, removeLibraryFile, sceneLibrary, setSceneWind, starterAsset, WORLD_RECIPES, worldKindOf,
   type SceneWind, type WorldRecipe,
-  SCENE_SHADOW_TYPES, SCENE_STYLE_PRESETS, SCENE_STYLES, setSceneStyle,
+  SCENE_SHADOW_TYPES, SCENE_STYLE_PRESETS, SCENE_STYLES, setSceneStyle, SAMPLE_SCENE,
 } from "../domain";
 import { cmd, type Engine } from "../engine";
 import type { BlobStore } from "../ports";
@@ -79,6 +79,37 @@ export interface SceneEditorProps {
   preview?: ReactNode;
   /** P103: the host's toast. */
   onToast?: (message: string) => void;
+  /**
+   * P104: the side panel's page with the scene selected (desktop): one page at a time (Start, Place, Style, Film,
+   * Direct, World, Lights, Settings) or "all" (every section in one column, as before P104). Default: "start" in the
+   * workspace, "all" otherwise.
+   */
+  initialTab?: SceneTab | "all";
+}
+
+/** P104: the pages of the scene panel (desktop tabs; on the phone each is a tool that opens a sheet). */
+export type SceneTab = "start" | "template" | "style" | "shot" | "direct" | "world" | "lights" | "scene";
+const SCENE_TABS: { id: SceneTab; label: string; icon: string; title: string }[] = [
+  { id: "start", label: "Start", icon: "ok", title: "Get started: three steps to a finished shot" },
+  { id: "template", label: "Place", icon: "template", title: "Start from a ready-made place with characters, lights and cameras" },
+  { id: "style", label: "Style", icon: "palette", title: "The look of everything (anime, painterly …), the time of day and fine-tuning" },
+  { id: "shot", label: "Film", icon: "camera", title: "Say what happens and how the camera films it: staged, filmed and checked in one step" },
+  { id: "direct", label: "Direct", icon: "person", title: "Blocking from text, mood, camera rigs and the scene check" },
+  { id: "world", label: "World", icon: "scene", title: "Terrain, trees and grass, water, weather and the asset library" },
+  { id: "lights", label: "Lights", icon: "light", title: "The lights of the scene" },
+  { id: "scene", label: "Settings", icon: "settings", title: "Name, length, background, cameras and shots, animations, export quality" },
+];
+
+/** P104: a call name in plain words for the event blocks ("moveTo" → "Move", "setMood" → "Mood"). */
+const CALL_WORDS: Record<string, string> = {
+  moveTo: "Move", walkTo: "Walk", runTo: "Run", lookAt: "Look", rotation: "Turn", rotateTo: "Turn", turnTo: "Turn", opacity: "Fade", visible: "Show / hide",
+  color: "Colour", scale: "Size", scaleTo: "Size", setMood: "Mood", mood: "Mood", say: "Speak", gesture: "Gesture", sit: "Sit", stand: "Stand", play: "Play",
+  expression: "Face", pickUp: "Pick up", give: "Give", reach: "Reach", intensity: "Brightness", fov: "Zoom", orbit: "Orbit", dolly: "Dolly", follow: "Follow",
+};
+export function callWords(call: string): string {
+  if (CALL_WORDS[call]) return CALL_WORDS[call];
+  const w = call.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/^set /i, "").trim();
+  return w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : call;
 }
 
 const LANE = 48;
@@ -141,6 +172,10 @@ export function SceneEditor(props: SceneEditorProps) {
   const [dialog, setDialog] = useState<"save" | "discard" | "leave" | { restore: SceneDraft }>();
   /** P80 (phone): the form section open in the bottom sheet. */
   const [part, setPart] = useState<Part>();
+  /** P104 (desktop): the scene panel's page. */
+  const [tab, setTab] = useState<SceneTab | "all">(props.initialTab ?? (ws ? "start" : "all"));
+  /** P104 (workspace): every track, or only the cameras, people and what moves. */
+  const [allTracks, setAllTracks] = useState(false);
   /** P81a: the preview mode, the gizmo settings, and the values of a gizmo drag in progress. */
   const [view, setView] = useState<"camera" | "edit">("camera");
   const [gz, setGz] = useState<EditViewOpts & { autoKey: boolean }>({ mode: "translate", axis: "free", snap: false, autoKey: false });
@@ -363,6 +398,8 @@ export function SceneEditor(props: SceneEditorProps) {
   const versions = asset?.versions ?? [];
   const vIndex = version ? versions.findIndex((x) => x.id === version.id) + 1 : 0;
   const errors = issues.filter((i) => i.level === "error").length;
+  /** P104: a new scene clip's untouched sample: the guided start asks nothing before replacing it. */
+  const isSample = ws && doc ? isSampleScene(doc) : false;
   const header = (
     <header className="v2-sed-head">
       {ws
@@ -382,6 +419,9 @@ export function SceneEditor(props: SceneEditorProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const ready = !!doc;
   useEffect(() => { if (ready && !rootRef.current?.contains(document.activeElement)) rootRef.current?.focus({ preventScroll: true }); }, [ready]);
+  // P104 (phone workspace): a new scene (the untouched sample) opens with the Get started sheet.
+  const autoStart = useRef(false);
+  useEffect(() => { if (!ready || autoStart.current) return; autoStart.current = true; if (ws && mobile && isSample) setPart("start"); }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
   // Scene Phase 6 (#361): the Edit view draws asset refs once their files are loaded (the scene itself never holds them).
   const projectRef = useRef(project); projectRef.current = project;
   const assetFiles = useMemo(() => new SceneAssetFiles({ blobs, library: () => projectRef.current.sceneLibrary }), [blobs]);
@@ -535,6 +575,20 @@ export function SceneEditor(props: SceneEditorProps) {
   };
   const trackIcon = (t: SceneTrack) => (t.kind === "camera" ? "camera" : t.kind === "light" ? "light" : t.kind === "look" ? "effect" : t.kind === "character" ? "person" : t.kind === "scene" ? "settings" : t.kind === "missing" ? "⚠" : t.kind === "script" ? "</>" : "scene");
 
+  const trackOn = (t: SceneTrack) => (sel.kind === "object" && sel.id === t.id) || (sel.kind === "scene" && t.kind === "scene") || (sel.kind === "camera" && t.kind === "camera" && !t.camera)
+    || (sel.kind === "light" && t.kind === "light" && sel.index === t.light) || (sel.kind === "look" && t.kind === "look" && sel.id === t.id) || (sel.kind === "cam" && t.camera === sel.id)
+    || (ws && sel.kind === "event" && (t.obj ?? t.id) === doc.events?.[sel.index]?.obj);
+  /**
+   * P104 (workspace): the scene timeline shows the cameras, the people and whatever moves (plus the selection), people
+   * right after the cameras; set pieces, still lights and the look are one tap away (+ N more). The Scene row is the
+   * Start / Settings pages there.
+   */
+  const shownTracks = !ws || allTracks ? tracks : [
+    ...tracks.filter((t) => t.kind === "camera"),
+    ...tracks.filter((t) => t.kind === "character"),
+    ...tracks.filter((t) => t.kind !== "camera" && t.kind !== "character" && t.kind !== "scene" && (t.blocks.length > 0 || t.kind === "missing" || trackOn(t))),
+  ];
+  const hiddenTracks = tracks.length - shownTracks.length;
   const tracksEl = (
     <div ref={tracksRef} className={`v2-sed-tracks ${draft ? "is-dragging" : ""}`} role="group" aria-label="Scene tracks">
       <div className="v2-sed-grid" style={{ width: width + LABEL_W(mobile) }}>
@@ -561,9 +615,8 @@ export function SceneEditor(props: SceneEditorProps) {
             }); })()}
           </div>
         </div>}
-        {tracks.map((t) => {
-          const on = (sel.kind === "object" && sel.id === t.id) || (sel.kind === "scene" && t.kind === "scene") || (sel.kind === "camera" && t.kind === "camera" && !t.camera)
-            || (sel.kind === "light" && t.kind === "light" && sel.index === t.light) || (sel.kind === "look" && t.kind === "look" && sel.id === t.id) || (sel.kind === "cam" && t.camera === sel.id);
+        {shownTracks.map((t) => {
+          const on = trackOn(t);
           const tid = t.obj ?? t.id;
           const drop = draft?.target === tid && tid ? (draft.problem ? "is-nodrop" : "is-drop") : "";
           return <div key={t.id || "missing"} className={`v2-sed-track kind-${t.kind} ${on ? "is-sel" : ""} ${drop}`} style={{ height: t.rows * LANE + 4 }}>
@@ -590,15 +643,20 @@ export function SceneEditor(props: SceneEditorProps) {
                   onPointerDown={(e) => startDrag(e, b.index, edge)} onKeyDown={(e) => nudge(e, b.index, edge)} />;
                 return [<button key={b.index} type="button" className={`v2-sed-block ${b.dur ? "has-dur" : "is-instant"} ${isSel ? "is-sel" : ""} ${bad ? "is-bad" : ""} ${draft?.index === b.index ? "is-drag" : ""}`}
                   style={{ left: b.at * pps, width: w, top }}
-                  aria-pressed={isSel} aria-label={`${name} at ${b.at}s${b.dur ? ` for ${b.dur}s` : ""}`} title={`${b.call} · ${b.at}s${b.dur ? ` → ${+(b.end).toFixed(3)}s` : ""} · drag to move${isSel ? "" : " (on touch: tap first)"}`}
+                  aria-pressed={isSel} aria-label={`${name} at ${b.at}s${b.dur ? ` for ${b.dur}s` : ""}`} title={`${ws ? `${callWords(b.call)} (${b.call})` : b.call} · ${b.at}s${b.dur ? ` → ${+(b.end).toFixed(3)}s` : ""} · drag to move${isSel ? "" : " (on touch: tap first)"}`}
                   onPointerDown={(e) => startDrag(e, b.index, "move")} onKeyDown={(e) => nudge(e, b.index, "move")}
                   onClick={() => setSel({ kind: "event", index: b.index })}>
-                  <span>{b.call}</span>
+                  <span>{ws ? callWords(b.call) : b.call}</span>
                 </button>, ...(isSel && b.dur > 0 ? [handle("start"), handle("end")] : [])];
               })}
             </div>
           </div>;
         })}
+        {ws && (hiddenTracks > 0 || allTracks) && <div className="v2-sed-more" style={{ width: LABEL_W(mobile) }}>
+          <button type="button" className="v2-btn" data-testid="scene-tracks-toggle" aria-pressed={allTracks} onClick={() => setAllTracks((x) => !x)}
+            title={allTracks ? "Show only the camera, the people and what moves" : "Show every track: set pieces, lights and the look too"}>
+            {allTracks ? "Only what moves" : `+ ${hiddenTracks} more`}</button>
+        </div>}
         <div className="v2-sed-playhead" style={{ left: LABEL_W(mobile) + localSec * pps }} aria-hidden />
         {draft?.snappedTo !== undefined && <div className="v2-sed-guide" data-testid="scene-snap-guide" style={{ left: LABEL_W(mobile) + draft.snappedTo * pps }} aria-hidden />}
       </div>
@@ -614,15 +672,43 @@ export function SceneEditor(props: SceneEditorProps) {
         : sel.kind === "cam" ? <CameraForm key={`m${sel.id}`} id={sel.id} doc={doc} issues={issues} edit={edit} part={pt} atNow={atNow} onDeleted={() => setSel({ kind: "scene" })} />
         : sel.kind === "light" && selLight ? <LightForm key={`l${sel.index}`} doc={doc} index={sel.index} light={selLight} issues={issues} edit={edit} part={pt} atNow={atNow} onDeleted={() => setSel({ kind: "scene" })} />
           : sel.kind === "look" ? <LookForm key={`k${sel.id}`} doc={doc} id={sel.id} issues={issues} edit={edit} part={pt} atNow={atNow} onRemoved={() => setSel({ kind: "scene" })} />
-            : <SceneForm doc={doc} edit={edit} part={pt} issues={issues} onPickLight={(i) => setSel({ kind: "light", index: i })} onPickCamera={() => setSel({ kind: "camera" })} onPickLook={(id) => setSel({ kind: "look", id })} atNow={atNow} onPickCam={(id) => setSel({ kind: "cam", id })} onSeek={seekLocal} />;
+            : <SceneForm doc={doc} edit={edit} part={pt} issues={issues} onPickLight={(i) => setSel({ kind: "light", index: i })} onPickCamera={() => setSel({ kind: "camera" })} onPickLook={(id) => setSel({ kind: "look", id })} atNow={atNow} onPickCam={(id) => setSel({ kind: "cam", id })} onSeek={seekLocal}
+              sample={isSample} onPart={(x) => { if (mobile) setPart(x); else setTab(x as SceneTab); }} onPlay={() => { seekLocal(inSec); if (!playing) onTogglePlay(); }}
+              onAdd={() => { if (mobile) setPart("add"); else setAdding(true); }} />;
+  const sceneTabs = sel.kind === "scene" && tab !== "all" && !mobile;
   const panel = (
-    <div ref={panelRef} className="v2-sed-panel" aria-label="Edit selection">
-      {form()}
+    <div ref={panelRef} className={`v2-sed-panel${sceneTabs ? " has-tabs" : ""}`} aria-label="Edit selection">
+      {sceneTabs && <nav className="v2-sed-tabs" role="tablist" aria-label="Scene pages">
+        {SCENE_TABS.map((x) => <button key={x.id} type="button" role="tab" aria-selected={tab === x.id} className={tab === x.id ? "is-on" : ""} title={x.title} onClick={() => setTab(x.id)}><Ic g={x.icon} size={16} /><span>{x.label}</span></button>)}
+      </nav>}
+      {sel.kind !== "scene" && ws && !mobile && <button type="button" className="v2-btn v2-sed-up" onClick={() => setSel({ kind: "scene" })} title="Back to the scene's pages (Start, Place, Style, Film …)"><Ic g="anim-in" size={16} /> Scene</button>}
+      {form(sceneTabs ? tab as Part : undefined)}
       {note && <p className="v2-abnote" role="status">{note}</p>}
     </div>
   );
 
-  const addMenu = (
+  const addShape = (sh: SceneShape) => { setAdding(false); setPart(undefined); void edit(`add ${sh}`, (d) => { const r = addSceneObject(d, sh); return { doc: r.doc, sel: { kind: "object", id: r.id } }; }); };
+  const addMannequin = () => { setAdding(false); setPart(undefined); void edit("add character", (d) => { const r = addSceneCharacter(d); return { doc: r.doc, sel: { kind: "object", id: r.id } }; }); };
+  const addRecipe = (r: "terrain" | "forest" | "grass" | "stream" | "fireflies") => { setAdding(false); setPart(undefined); void edit(`add ${r}`, (d) => { const x = addWorldPiece(d, r); return "error" in x ? { doc: d, note: x.error } : { doc: x.doc, sel: { kind: "object", id: x.ids[0] }, note: `Added “${x.ids[0]}”.${x.notes.length ? ` ${x.notes.join(" ")}` : ""}` }; }); };
+  const addScript = (t: (typeof SCENE_SCRIPT_TEMPLATES)[number]) => { setAdding(false); setPart(undefined); void edit(`add ${t.label.toLowerCase()} script`, (d) => { const r = addSceneScript(d, t.id); return { doc: r.doc, sel: { kind: "object", id: r.id }, note: `Added “${r.id}”, a Script object (${t.label}). Its code and params are under Script.` }; }); };
+  const RECIPE_WORDS: Record<string, [string, string]> = { terrain: ["Ground and hills", "Rolling terrain under everything"], forest: ["Forest", "Trees all around"], grass: ["Grass", "A meadow that sways in the wind"], stream: ["Stream", "Running water"], fireflies: ["Fireflies", "Little glowing lights in the air"] };
+  const addMenu = ws ? (
+    // P104: the workspace's Add menu in plain words: people and nature first, files and code under Advanced.
+    <div className="v2-sed-addmenu" role="menu" aria-label="Add">
+      <p className="v2-sed-addhead" role="presentation"><Ic g="person" size={14} /> People</p>
+      <button type="button" role="menuitem" data-testid="scene-add-character" onClick={addMannequin}><Ic g="person" size={16} /> <span>Person<small>A ready-to-act character</small></span></button>
+      <button type="button" role="menuitem" onClick={() => { setAdding(false); setPart(undefined); charInput.current?.click(); }}><Ic g="⇪" size={16} /> <span>Person from a file…<small>.vrm or a humanoid .glb</small></span></button>
+      <p className="v2-sed-addhead" role="presentation"><Ic g="scene" size={14} /> Nature and weather</p>
+      {(["terrain", "forest", "grass", "stream", "fireflies"] as const).map((r) => <button key={r} type="button" role="menuitem" data-recipe={r} onClick={() => addRecipe(r)}><Ic g="scene" size={16} /> <span>{RECIPE_WORDS[r][0]}<small>{RECIPE_WORDS[r][1]}</small></span></button>)}
+      <button type="button" role="menuitem" onClick={() => { setAdding(false); if (mobile) setPart("world"); else { setSel({ kind: "scene" }); setTab("world"); } }}><Ic g="library" size={16} /> <span>Buildings, props and more…<small>The asset library, rain, snow and water</small></span></button>
+      <p className="v2-sed-addhead" role="presentation"><Ic g="scene" size={14} /> Simple shapes</p>
+      {SCENE_SHAPES.map((sh) => <button key={sh} type="button" role="menuitem" onClick={() => addShape(sh)}><Ic g="scene" size={16} /> {sh[0].toUpperCase() + sh.slice(1)}</button>)}
+      <p className="v2-sed-addhead" role="presentation"><Ic g="</>" size={14} /> Advanced</p>
+      <button type="button" role="menuitem" className="v2-sed-addglb" onClick={() => { setAdding(false); setPart(undefined); fileInput.current?.click(); }}><Ic g="⇪" size={16} /> <span>3D model file…<small>.glb</small></span></button>
+      {SCENE_SCRIPT_TEMPLATES.map((t) => <button key={t.id} type="button" role="menuitem" title={t.description} data-template={t.id} onClick={() => addScript(t)}>
+        <Ic g={SCRIPT_ICON[t.id] ?? "</>"} size={16} /> <span>{t.label}<small>Script (three.js code)</small></span></button>)}
+    </div>
+  ) : (
     <div className="v2-sed-addmenu" role="menu" aria-label="Add object">
       {SCENE_SHAPES.map((s) => <button key={s} type="button" role="menuitem" onClick={() => { setAdding(false); setPart(undefined); void edit(`add ${s}`, (d) => { const r = addSceneObject(d, s); return { doc: r.doc, sel: { kind: "object", id: r.id } }; }); }}><Ic g="scene" size={16} /> {s[0].toUpperCase() + s.slice(1)}</button>)}
       <button type="button" role="menuitem" className="v2-sed-addglb" onClick={() => { setAdding(false); setPart(undefined); fileInput.current?.click(); }}><Ic g="⇪" size={16} /> GLB model…</button>
@@ -647,13 +733,13 @@ export function SceneEditor(props: SceneEditorProps) {
       {draft && <span className={`v2-sed-drag ${draft.problem ? "is-bad" : ""}`} role="status" data-testid="scene-drag-status">{draft.problem
         ?? `${draft.at}s${draft.dur ? ` → ${+(draft.at + draft.dur).toFixed(3)}s` : ""}${draft.snappedTo !== undefined ? " · snapped" : ""}${draft.target ? ` · to ${draft.target}` : ""}`}</span>}
       <div className="v2-sed-viewtoggle" role="group" aria-label="Preview">
-        <button type="button" aria-pressed={view === "camera"} aria-label="Camera view" title="Camera view: the shot as the clip renders it" onClick={() => setView("camera")}><Ic g="camera" size={18} /><span>{mobile ? "Shot" : "Camera view"}</span></button>
-        <button type="button" aria-pressed={view === "edit"} aria-label="Edit view" title="Edit view: orbit around the scene, pick objects and move, rotate or scale them" onClick={() => setView("edit")}><Ic g="move3d" size={18} /><span>{mobile ? "Edit" : "Edit view"}</span></button>
+        <button type="button" aria-pressed={view === "camera"} aria-label={ws ? "Shot (camera view)" : "Camera view"} title="Camera view: the shot as the clip renders it" onClick={() => setView("camera")}><Ic g="camera" size={18} /><span>{ws || mobile ? "Shot" : "Camera view"}</span></button>
+        <button type="button" aria-pressed={view === "edit"} aria-label={ws ? "Arrange (edit view)" : "Edit view"} title="Arrange (Edit view): look around the scene, tap things and drag them to move, turn or resize them" onClick={() => setView("edit")}><Ic g="move3d" size={18} /><span>{ws ? "Arrange" : mobile ? "Edit" : "Edit view"}</span></button>
       </div>
       <span className="v2-spacer" />
       {errors > 0 && <span className="v2-sed-errs" title="Problems in the scene (select an item to see its own)"><Ic g="⚠" size={14} /> {errors}</span>}
       {!mobile && <div className="v2-sed-addwrap">
-        <button type="button" className="v2-btn v2-sed-addobj" aria-expanded={adding} onClick={() => setAdding((x) => !x)}><Ic g="＋" size={16} /> Add object</button>
+        <button type="button" className="v2-btn v2-sed-addobj" aria-expanded={adding} onClick={() => setAdding((x) => !x)}><Ic g="＋" size={16} /> {ws ? "Add" : "Add object"}</button>
         {adding && addMenu}
       </div>}
       <input ref={fileInput} type="file" accept=".glb,model/gltf-binary" hidden data-testid="scene-editor-model-input" onChange={(e) => void addModel(e.currentTarget.files)} />
@@ -741,6 +827,10 @@ export function SceneEditor(props: SceneEditorProps) {
     </div>
   );
   const viewHost = !mobile && editView && !ws ? props.viewHost?.() : undefined;
+  // P104: with something movable selected in the Shot view, one tap goes to Arrange (direct manipulation in the viewport).
+  const movable = sel.kind === "object" || sel.kind === "camera" || (sel.kind === "light" && !!selLight && lightHasPosition(selLight));
+  const stageHint = ws && view === "camera" && movable && <button type="button" className="v2-sed-stagehint" data-testid="scene-stage-hint" onClick={() => setView("edit")}
+    title="Switch the preview to Arrange: drag the selection to move, turn or resize it"><Ic g="move3d" size={16} /> Move it in Arrange</button>;
 
   // P80 (phone): context actions for the selection, like the main timeline's bottom toolbar; a section opens in a sheet.
   const ctxTool = (icon: string, label: string, run: () => void, opts: { on?: boolean; danger?: boolean; title?: string } = {}) =>
@@ -775,6 +865,19 @@ export function SceneEditor(props: SceneEditorProps) {
     ctxTool("effect", LOOK_NAME[sel.id], () => open("look"), { on: part === "look", title: `world.${sel.id} at 0 s` }),
     ctxTool("◆", "Add event", () => open("addEvent"), { on: part === "addEvent", title: `Add a change at the playhead (${atNow}s)` }),
   ] : [
+    ...(ws ? [
+      // P104: the guided tools first (Start, Place, Style, Film), then building by hand, then the details.
+      ctxTool("ok", "Start", () => open("start"), { on: part === "start", title: "Get started: three steps to a finished shot" }),
+      ctxTool("＋", "Add", () => open("add"), { on: part === "add", title: "Add people, props, nature or a 3D file" }),
+      ctxTool("template", "Place", () => open("template"), { on: part === "template", title: "Start from a ready-made place (village street, forest clearing, tavern …) or save this one as a template" }),
+      ctxTool("palette", "Style", () => open("style"), { on: part === "style", title: "The look of everything and the time of day" }),
+      ctxTool("camera", "Film", () => open("shot"), { on: part === "shot", title: "Film a whole shot from words: set, action, camera plan, mood — reviewed and fixed in one step; or a sequence" }),
+      ctxTool("person", "Direct", () => open("direct"), { on: part === "direct", title: "Blocking from text, mood, camera rigs, check the scene" }),
+      ctxTool("scene", "World", () => open("world"), { on: part === "world", title: "Terrain, trees and grass, water, particles, wind and the asset library" }),
+      ctxTool("camera", "Camera", () => setSel({ kind: "camera" }), { title: "Select the camera" }),
+      ctxTool("light", "Lights", () => open("lights"), { on: part === "lights", title: "Lights" }),
+      ctxTool("settings", "Settings", () => open("scene"), { on: part === "scene", title: "Name, length, background, cameras and shots" }),
+    ] : [
     ctxTool("＋", "Add object", () => open("add"), { on: part === "add", title: "Add a shape, a GLB model or a Script object" }),
     ctxTool("settings", "Scene", () => open("scene"), { on: part === "scene", title: "Name, planned length, background" }),
     ctxTool("camera", "Camera", () => setSel({ kind: "camera" }), { title: "Select the camera" }),
@@ -783,6 +886,7 @@ export function SceneEditor(props: SceneEditorProps) {
     ctxTool("scene", "Direct", () => open("direct"), { on: part === "direct", title: "Look and rig presets, mood, blocking from text, check the scene" }),
     ctxTool("scene", "Template", () => open("template"), { on: part === "template", title: "Start from a whole scene (village street, forest clearing, tavern …) or save this one as a template" }),
     ctxTool("camera", "Film", () => open("shot"), { on: part === "shot", title: "Film a whole shot from words: set, action, camera plan, mood — reviewed and fixed in one step; or a sequence" }),
+  ]),
   ];
   const ctxBar = (
     <nav className="v2-toolbar v2-sed-ctx" aria-label={sel.kind === "event" ? "Event actions" : sel.kind === "object" ? "Object actions" : sel.kind === "camera" ? "Camera actions" : sel.kind === "light" ? "Light actions" : "Scene actions"}>
@@ -838,7 +942,7 @@ export function SceneEditor(props: SceneEditorProps) {
       {header}
       {banner}
       {ws ? (mobile ? <>
-        <div className="v2-sed-stage" data-testid="scene-stage">{props.preview}{editView}</div>
+        <div className="v2-sed-stage" data-testid="scene-stage">{props.preview}{editView}{stageHint}</div>
         {editView && gzInfoEl}
         {toolbar}
         <div className="v2-sed-body">{tracksEl}</div>
@@ -847,7 +951,7 @@ export function SceneEditor(props: SceneEditorProps) {
         {partSheet}
       </> : <>
         <div className="v2-sed-main">
-          <div className="v2-sed-stage" data-testid="scene-stage">{props.preview}{editView}</div>
+          <div className="v2-sed-stage" data-testid="scene-stage">{props.preview}{editView}{stageHint}</div>
           {panel}
         </div>
         {toolbar}
@@ -888,8 +992,17 @@ const MAX_UNDO = 200;
 /** P80: autosave delay after the last edit. */
 export const DRAFT_DELAY_MS = 600;
 /** P80 (phone): the form sections the context toolbar opens in a sheet. */
-export type Part = "add" | "world" | "scene" | "camera" | "lights" | "light" | "look" | "props" | "model" | "script" | "addEvent" | "timing" | "args" | "direct" | "template" | "shot";
-const PART_LABEL: Record<Part, string> = { add: "Add object", world: "World", scene: "Scene", camera: "Camera at 0 s", lights: "Lights", light: "Light", look: "Look", props: "Properties", model: "Animation", script: "Script", addEvent: "Add event", timing: "Timing", args: "Values", direct: "Direct", template: "Template", shot: "Film a shot" };
+export type Part = "add" | "world" | "scene" | "camera" | "lights" | "light" | "look" | "props" | "model" | "script" | "addEvent" | "timing" | "args" | "direct" | "template" | "shot" | "start" | "style";
+const PART_LABEL: Record<Part, string> = { add: "Add", start: "Get started", style: "Style", world: "World", scene: "Scene settings", camera: "Camera at 0 s", lights: "Lights", light: "Light", look: "Look", props: "Properties", model: "Animation", script: "Script", addEvent: "Add event", timing: "Timing", args: "Values", direct: "Direct", template: "Choose a place", shot: "Film a shot" };
+
+/** P104: is this the untouched sample scene a new 3D scene clip starts with? (Starting from a place then asks nothing.) */
+let sampleJson: string | undefined;
+const sampleSeen = new WeakMap<SceneDoc, boolean>();
+export function isSampleScene(d: SceneDoc): boolean {
+  let v = sampleSeen.get(d);
+  if (v === undefined) { v = JSON.stringify(d) === (sampleJson ??= JSON.stringify(SAMPLE_SCENE)); sampleSeen.set(d, v); }
+  return v;
+}
 
 function draftNote(d: SceneDraft, work: Work | undefined, versions: { id: string }[]): string {
   if (!work || d.baseBlobKey === work.baseKey) return "You closed the editor without saving. Restore the draft to keep working on it, or discard it.";
@@ -961,7 +1074,9 @@ function newLook(doc: SceneDoc, id: LookId): Record<string, unknown> {
 /** Read a picked file as a data: URL. */
 const fileDataUrl = (f: File) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(r.error); r.readAsDataURL(f); });
 
-function SceneForm({ doc, edit, part, issues, atNow, onPickLight, onPickCamera, onPickLook, onPickCam, onSeek }: { doc: SceneDoc; edit: Edit; part?: Part; issues: SceneIssue[]; atNow: number; onPickLight: (i: number) => void; onPickCamera: () => void; onPickLook: (id: LookId) => void; onPickCam: (id: string) => void; onSeek: (s: number) => void }) {
+function SceneForm({ doc, edit, part, issues, atNow, onPickLight, onPickCamera, onPickLook, onPickCam, onSeek, sample = false, onPart, onPlay, onAdd }: { doc: SceneDoc; edit: Edit; part?: Part; issues: SceneIssue[]; atNow: number; onPickLight: (i: number) => void; onPickCamera: () => void; onPickLook: (id: LookId) => void; onPickCam: (id: string) => void; onSeek: (s: number) => void;
+  /** P104: the doc is the untouched sample; go to a page; play from the start; open Add. */
+  sample?: boolean; onPart?: (p: Part) => void; onPlay?: () => void; onAdd?: () => void }) {
   const libraryHost = useContext(SceneLibraryContext);
   const w = worldOf(doc);
   const env = objOrUndef(w.environment);
@@ -972,12 +1087,14 @@ function SceneForm({ doc, edit, part, issues, atNow, onPickLight, onPickCamera, 
   const all = !part;
   return <div className="v2-sed-form" data-testid="scene-form">
     {all && <h4><Ic g="settings" size={16} /> Scene</h4>}
-    {(all || part === "scene") && <>
-      <TextField label="Name" value={doc.name ?? ""} onCommit={(v) => edit("rename scene", (d) => ({ ...d, name: v || undefined }) as SceneDoc)} />
+    {part === "start" && <StartSection doc={doc} sample={sample} onPart={onPart} onPlay={onPlay} onAdd={onAdd} />}
+    {part === "style" && <StyleSection doc={doc} edit={edit} />}
+    {(all || part === "scene" || part === "style") && <>
+      {part !== "style" && <><TextField label="Name" value={doc.name ?? ""} onCommit={(v) => edit("rename scene", (d) => ({ ...d, name: v || undefined }) as SceneDoc)} />
       <NumField label="Planned length (s)" value={doc.durationSec} min={0.1} step={0.5} optional onCommit={(v) => edit("planned length", (d) => (v === undefined ? (({ durationSec: _x, ...r }) => (void _x, r as SceneDoc))(d) : { ...d, durationSec: v }))} />
-      <ColorField label="Background" value={base.background} onCommit={(v) => edit("background", (d) => updateSceneWorld(d, { background: v }))} />
+      <ColorField label="Background" value={base.background} onCommit={(v) => edit("background", (d) => updateSceneWorld(d, { background: v }))} /></>}
       {/* Scene Phase 1 (#350): the look — post-processing, fog, sky, environment map, export supersampling. */}
-      <h5><Ic g="effect" size={14} /> Look</h5>
+      {part !== "scene" && <><h5><Ic g="effect" size={14} /> {part === "style" ? "Fine-tune the look" : "Look"}</h5>
       {/* Scene Phase 10 (#365): a one-word style preset and the shadow filter. */}
       <SelectField label="Style" value={typeof w.style === "string" ? w.style : ""} options={["", ...SCENE_STYLES]} labels={{ "": "None (as set)", ...Object.fromEntries(SCENE_STYLES.map((s) => [s, SCENE_STYLE_PRESETS[s].label])) }}
         onCommit={(v) => edit(v ? `${v} style` : "no style", (d) => { const r = setSceneStyle(d, v || null); return "error" in r ? d : r.doc; })} />
@@ -1004,19 +1121,19 @@ function SceneForm({ doc, edit, part, issues, atNow, onPickLight, onPickCamera, 
           }));
         }} />
       </Field>
-      {env && <CheckField label="Show the environment as the background" value={env.background === true} onCommit={(v) => edit("environment background", (d) => updateSceneLook(d, "environment", { background: v || undefined }))} />}
-      <SelectField label="Export supersampling" value={String(ss)} options={["1", "2", "3", "4"]} labels={{ 1: "Off", 2: "2× (smoother edges)", 3: "3×", 4: "4×" }}
+      {env && <CheckField label="Show the environment as the background" value={env.background === true} onCommit={(v) => edit("environment background", (d) => updateSceneLook(d, "environment", { background: v || undefined }))} />}</>}
+      {part !== "style" && <><SelectField label="Export supersampling" value={String(ss)} options={["1", "2", "3", "4"]} labels={{ 1: "Off", 2: "2× (smoother edges)", 3: "3×", 4: "4×" }}
         onCommit={(v) => edit("export supersampling", (d) => updateSceneLook(d, "export", v === "1" ? undefined : { supersample: Number(v) }))} />
       <Problems list={[...issuesAt(issues, "world.environment"), ...issuesAt(issues, "world.export")]} />
       <AnimationLibrary doc={doc} edit={edit} issues={issues} />
-      <CamerasAndShots doc={doc} edit={edit} issues={issues} atNow={atNow} onPickCamera={onPickCamera} onPickCam={onPickCam} />
+      <CamerasAndShots doc={doc} edit={edit} issues={issues} atNow={atNow} onPickCamera={onPickCamera} onPickCam={onPickCam} /></>}
     </>}
     {(all || part === "world") && <WorldSection doc={doc} edit={edit} all={all} />}
     {(all || part === "direct") && <DirectSection doc={doc} edit={edit} atNow={atNow} onSeek={onSeek} all={all} />}
     {/* Scene Phase 7 (#362): start from a template, or save the scene as one. */}
-    {(all || part === "template") && <SceneTemplateSection doc={doc} edit={edit} host={libraryHost} all={all} />}
+    {(all || part === "template") && <SceneTemplateSection doc={doc} edit={edit} host={libraryHost} all={all} sample={sample} />}
     {/* Scene Phase 8 (#363): film a whole shot from words, or a sequence after this clip. */}
-    {(all || part === "shot") && <SceneShotSection doc={doc} edit={edit} host={libraryHost} all={all} />}
+    {(all || part === "shot") && <SceneShotSection doc={doc} edit={edit} host={libraryHost} all={all} sample={sample} />}
     {(all || part === "lights") && <>
       {all ? <h5><Ic g="light" size={14} /> Lights {defaults && <small>(default lighting)</small>}</h5> : defaults && <p className="v2-abnote">Default lighting: change or add a light to set your own.</p>}
       <div className="v2-sed-picklist" role="list" aria-label="Lights">
@@ -1025,7 +1142,7 @@ function SceneForm({ doc, edit, part, issues, atNow, onPickLight, onPickCamera, 
       </div>
       <button type="button" className="v2-btn" onClick={() => void edit("add light", (d) => { const n = sceneLights(d).lights.length; return { doc: addSceneLight(d), sel: { kind: "light", index: n } }; })}><Ic g="＋" size={16} /> Add light</button>
     </>}
-    {all && <>
+    {(all || part === "scene") && <>
       <h5><Ic g="camera" size={14} /> Camera</h5>
       <button type="button" className="v2-btn v2-sed-pick" onClick={onPickCamera}><Ic g="camera" size={16} /> <span>Camera</span> <small>{base.fov}° · at {base.position.join(", ")}</small></button>
       <p className="v2-abnote">Tap a track name to edit the camera, a light or an object, or a block to edit an event. Camera moves are events on the Camera track (＋).</p>
@@ -1033,6 +1150,66 @@ function SceneForm({ doc, edit, part, issues, atNow, onPickLight, onPickCamera, 
   </div>;
 }
 
+
+/**
+ * P104: the scene's Start page: three guided steps (a place, a style, a filmed shot) and Watch it, each step ticked
+ * once the scene shows it, plus building by hand. Nothing here edits: every button opens the page that does.
+ */
+function StartSection({ doc, sample, onPart, onPlay, onAdd }: { doc: SceneDoc; sample: boolean; onPart?: (p: Part) => void; onPlay?: () => void; onAdd?: () => void }) {
+  const w = worldOf(doc);
+  const placed = !sample && doc.objects.length > 0;
+  const styled = typeof w.style === "string";
+  const filmed = !sample && (sceneShots(doc).length > 0 || (doc.events ?? []).some((e) => e.obj === SCENE_CAMERA));
+  const steps: { id: string; done: boolean; title: string; text: string; cta: string; icon: string; run?: () => void }[] = [
+    { id: "template", done: placed, title: "Choose a place", text: "A ready-made set with characters, lights and cameras: a village street, a forest clearing, a tavern …", cta: "Choose", icon: "template", run: () => onPart?.("template") },
+    { id: "style", done: styled, title: "Pick a style", text: "One tap changes the look of everything: anime, painterly, storybook … and the time of day.", cta: "Pick", icon: "palette", run: () => onPart?.("style") },
+    { id: "shot", done: filmed, title: "Film a shot", text: "Say what happens and how the camera films it. It is staged, filmed and checked for you.", cta: "Film", icon: "camera", run: () => onPart?.("shot") },
+    { id: "play", done: false, title: "Watch it", text: "Play the scene from the start. Back on the timeline it is a clip like any other.", cta: "Play", icon: "▶", run: onPlay },
+  ];
+  return <div className="v2-sed-start" data-testid="scene-start">
+    <h5><Ic g="ok" size={14} /> Make a 3D shot</h5>
+    <p className="v2-abnote">No 3D skills needed: follow the steps, or skip any of them. Undo works for every step, and nothing is stored until you press Save.</p>
+    <ol className="v2-sed-steps">
+      {steps.map((x, i) => <li key={x.id} className={x.done ? "is-done" : ""} data-step={x.id}>
+        <span className="v2-sed-stepno" aria-hidden>{x.done ? <Ic g="✓" size={14} /> : i + 1}</span>
+        <span className="v2-sed-steptext"><b>{x.title}{x.done && <span className="v2-sr"> (done)</span>}</b><small>{x.text}</small></span>
+        <button type="button" className={`v2-btn${!x.done && steps.slice(0, i).every((y) => y.done || y.id === "play") ? " primary" : ""}`} onClick={x.run} disabled={!x.run}><Ic g={x.icon} size={16} /> {x.cta}</button>
+      </li>)}
+    </ol>
+    <h5><Ic g="＋" size={14} /> Or build it by hand</h5>
+    <p className="v2-abnote">Add people, props and nature, then switch the preview to Arrange and drag them where you want. Everything that moves is a block on the scene timeline below: drag a block to change when it happens, tap it to change what it does.</p>
+    {onAdd && <button type="button" className="v2-btn" data-testid="scene-start-add" onClick={onAdd}><Ic g="＋" size={16} /> Add people and things</button>}
+  </div>;
+}
+
+/** P104: the Style page: the one-word style presets as cards, the time of day, then the detailed look (in SceneForm). */
+function StyleSection({ doc, edit }: { doc: SceneDoc; edit: Edit }) {
+  const w = worldOf(doc);
+  const cur = typeof w.style === "string" ? w.style : "";
+  const [msg, setMsg] = useState<string>();
+  const styles: { id: string; label: string; text: string }[] = [
+    { id: "", label: "As made", text: "Each object keeps its own materials and colours." },
+    ...SCENE_STYLES.map((id) => ({ id, label: SCENE_STYLE_PRESETS[id].label, text: SCENE_STYLE_PRESETS[id].description })),
+  ];
+  const tod = (t: string) => {
+    let out: string | undefined;
+    void edit(`time of day: ${t}`, (d) => { const r = setMood(d, { timeOfDay: t as TimeOfDay }); if ("error" in r) { out = r.error; return d; } return { doc: r.doc, note: r.notes.join(" ") }; }).then(() => setMsg(out));
+  };
+  return <div className="v2-sed-style" data-testid="scene-style-page">
+    <h5><Ic g="palette" size={14} /> Style</h5>
+    <div className="v2-sed-cards" role="radiogroup" aria-label="Style">
+      {styles.map((x) => <button key={x.id || "none"} type="button" role="radio" aria-checked={cur === x.id} className={`v2-sed-card style-${x.id || "none"}${cur === x.id ? " is-on" : ""}`} title={x.text}
+        onClick={() => { if (cur !== x.id) void edit(x.id ? `${x.id} style` : "no style", (d) => { const r = setSceneStyle(d, x.id || null); return "error" in r ? d : r.doc; }); }}>
+        <span className="v2-sed-swatch" aria-hidden /><span>{x.label}</span></button>)}
+    </div>
+    <p className="v2-abnote">{styles.find((x) => x.id === cur)?.text ?? "A style of your own."}</p>
+    <h5><Ic g="light" size={14} /> Time of day</h5>
+    <div className="v2-sed-chiprow" role="group" aria-label="Time of day">
+      {TIMES_OF_DAY.map((t) => <button key={t} type="button" className="v2-btn" onClick={() => tod(t)} title={`Light the scene for ${t}: sun, sky, fog and colour`}>{t === "golden" ? "Golden hour" : t[0].toUpperCase() + t.slice(1)}</button>)}
+    </div>
+    {msg && <p className="v2-abnote" role="status">{msg}</p>}
+  </div>;
+}
 
 /**
  * Scene Phase 4 (#353): direct the scene — the same semantic operations the agent uses (domain/sceneStage.ts): a look

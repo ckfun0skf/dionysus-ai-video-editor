@@ -631,7 +631,10 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
     try {
       const asset = await sceneAsset(storage.blobs, SAMPLE_SCENE);
       const id = newId("plc");
-      if (engine.dispatch([cmd.importAsset(asset), cmd.addSceneClip(asset.id, Math.round(player.time), secondsToTicks(SAMPLE_SCENE.durationSec ?? 5), id)], "Add 3D scene")) { setSel([id]); setSubId(undefined); setToast("3D scene added (Undo to remove)"); }
+      if (engine.dispatch([cmd.importAsset(asset), cmd.addSceneClip(asset.id, Math.round(player.time), secondsToTicks(SAMPLE_SCENE.durationSec ?? 5), id)], "Add 3D scene")) {
+        // P104: a new scene opens in the scene editor at once, on its Start page (choose a place, pick a style, film a shot).
+        setSel([id]); setSubId(undefined); setWsClip(id); setToast("3D scene added (Undo on the timeline removes it)");
+      }
     } catch (e) { setToast(`Could not add the scene: ${e instanceof Error ? e.message : "failed"}`); }
   };
   const createCode = (mode: "main" | "overlay" | "insert" = "main") => { setPicker(null); setSheet(false); setHtmlEdit({ source: newCodeClipHtml(), create: mode }); };
