@@ -59,9 +59,8 @@ import { usePluginRegistry, usePluginSync } from "./pluginRuntime";
 import { usePluginCenter } from "./PluginLibrary";
 import { pluginStatus, retryPluginClip } from "../render";
 import { pluginMetaOf } from "../clipTypes";
-import { SceneEditor } from "./SceneEditor";
+import { ClipWorkspaceHost } from "./ClipWorkspaceHost";
 /** P77: the desktop scene editor gets at least this much height (the timeline splitter's own size is kept). */
-const SCENE_EDITOR_MIN_H = 440;
 import { sceneAsset } from "./sceneAsset";
 import { CleanupDialog } from "./CleanupDialog";
 import { TrackSheet } from "./TrackSheet";
@@ -99,7 +98,7 @@ import { codePresetId, codeRoleOf, promote } from "../domain";
 import { AudioFxPanel, ChromaKeyPanel, VolumeCurve } from "./SoundAndKey";
 import { SpatialPad } from "./SpatialPad";
 import { mediaKey } from "./useMedia";
-import { clipUi, type InspectorActionId, type InspectorTabId, type ToolId, type ToolRef } from "./clipTypeUi";
+import { clipUi, clipWorkspace, type InspectorActionId, type InspectorTabId, type ToolId, type ToolRef } from "./clipTypeUi";
 import { SliderField } from "./SliderField";
 
 type Menu = "multi" | "root" | "edit" | "audio" | "speed" | "text" | "effect" | "overlay";
@@ -234,7 +233,8 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
   const [pluginInfo, setPluginInfo] = useState(false);
   const [pluginParams, setPluginParams] = useState(false);
   /** P76: the placement whose scene editor is open (desktop: in place of the timeline; phone: full screen). */
-  const [sceneEdit, setSceneEdit] = useState<string>();
+  /** P102: the clip whose type's own editor (workspace) fills the window, if any. */
+  const [wsClip, setWsClip] = useState<string>();
   /** V2-TL-TRANS: incoming clip of the cut whose transition picker sheet is open (mobile). */
   const [transFor, setTransFor] = useState<string>();
   /** Stop time (ticks) of a junction preview started by the transition picker. */
@@ -283,6 +283,18 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
   const fileRef = useRef<HTMLInputElement>(null);
   const comp = project.compositions[project.rootCompositionId];
   const selected = selectedId ? findPlacement(comp, selectedId) : undefined;
+  // P102: the clip open in its type's own editor; the editor closes when the clip goes away (an undo, a delete).
+  const wsPl = wsClip ? findPlacement(comp, wsClip)?.placement : undefined;
+  const wsDef = wsPl ? clipWorkspace(wsPl) : undefined;
+  useEffect(() => { if (wsClip && !wsDef) setWsClip(undefined); }, [wsClip, wsDef]);
+  /** P102: open a clip in its type's own editor (only types that declare `workspace`); the clip stays selected. */
+  const openWorkspace = (id: string) => {
+    const f = findPlacement(comp, id);
+    if (!f || !clipWorkspace(f.placement)) return;
+    setSel([id]); setSubId(undefined); setCtx(undefined);
+    setWsClip(id);
+  };
+  const closeWorkspace = () => setWsClip(undefined);
   const duration = compositionDuration(comp);
   const cues = comp.subtitles ?? [];
   const cue = subId ? cues.find((s) => s.id === subId) : undefined;
@@ -460,7 +472,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
     return () => document.removeEventListener("fullscreenchange", onFs);
   }, []);
   const fsActive = fs || docFs;
-  useEffect(() => { player.canvas = canvasRef.current ?? undefined; player.draw(); }, [player, mobile]);
+  useEffect(() => { player.canvas = canvasRef.current ?? undefined; player.draw(); }, [player, mobile, wsClip]);
   /** P27-PREVIEW-STABILITY: "Loading" badge while the preview waits for media. */
   const [mediaLoading, setMediaLoading] = useState(false);
   useEffect(() => { player.onLoading = setMediaLoading; return () => { player.onLoading = undefined; }; }, [player]);
@@ -714,7 +726,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (exporting || projects || kbdOpen || ctx || pasteAsk || (e.target as HTMLElement)?.closest?.("input,textarea,select,[contenteditable=true],[role=menu],[role=dialog]")) return;
+      if (wsClip || exporting || projects || kbdOpen || ctx || pasteAsk || (e.target as HTMLElement)?.closest?.("input,textarea,select,[contenteditable=true],[role=menu],[role=dialog]")) return;
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
       // Storyboard open: the timeline is hidden, so only undo/redo pass through (never Delete/Space on hidden clips).
@@ -1087,7 +1099,8 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
       params: A("params", "settings", "Params", () => setParamsOpen(true), "This clip's values: text, colours and other params the HTML clip exposes"),
       code: A("code", "</>", "Code", () => void openCode(), "Edit HTML, CSS and JS with live preview"),
       "edit-audio": selAudioSpec ? A("edit-audio", "♫", "Edit", () => void openAudio(), "Open this clip in the Audio editor; saving makes a new version") : undefined,
-      scene: A("scene", "scene", "Scene", () => setSceneEdit(pl.id), "Edit this 3D scene: objects, models, events and the camera on its own timeline"),
+      scene: A("scene", "scene", "Scene", () => openWorkspace(pl.id), "Edit this 3D scene: objects, models, events and the camera on its own timeline"),
+      workspace: u.workspace && A("workspace", u.workspace.icon ?? u.inspectorIcon, u.workspace.label, () => openWorkspace(pl.id), u.workspace.title ?? u.workspace.label),
       plugin: A("plugin", "puzzle", "Plugin", () => setPluginInfo(true), "This plugin's details, state and versions"),
       "plugin-params": A("plugin-params", "tune", "Params", () => setPluginParams(true), "This clip's settings, with a live preview"),
     };
@@ -1278,7 +1291,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
       // P84: a clip of a registered third-party plugin type: its details and settings (read-only until P87).
       plugin: { id: "plugin", label: "Plugin", icon: "puzzle", render: () => <PluginClipPanel project={project} placement={pl} engine={engine} onRetry={retryPlugin} onReview={plugins.review} updateTo={pluginUpdateOf(pl.clipType)} onUpdate={plugins.update} /> },
       // P74: a 3D scene clip's objects, events and problems (read-only in step 2.1).
-      scene: { id: "scene", label: "Scene", icon: "scene", render: () => <ScenePanel project={project} placement={pl} blobs={storage.blobs} engine={engine} onEdit={() => setSceneEdit(pl.id)} /> },
+      scene: { id: "scene", label: "Scene", icon: "scene", render: () => <ScenePanel project={project} placement={pl} blobs={storage.blobs} engine={engine} onEdit={() => openWorkspace(pl.id)} /> },
       colour: { id: "colour", label: "Colour", icon: "palette", render: () => <div className="v2-psettings"><section aria-label="Colour"><h4>Colour</h4><BlankColorPicker value={pl.blank!.color} onChange={(c) => engine.dispatch(cmd.setBlankColor(pl.id, c))} /></section></div> },
     };
     const tabs = u.inspectorTabs.map((r) => (typeof r === "string" ? tabsById[r] : tabsById[r.id] && { ...tabsById[r.id]!, label: r.label })).filter((t): t is InspectorTab => !!t);
@@ -1287,6 +1300,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
       "caption-style": <button key="caption-style" className="v2-btn v2-btn-sm" title="Caption style for every clip on this track" onClick={() => editCaption(selected.track.id, pl.id)}><Ic g="caption-style" size={14} /> Caption style</button>,
       subtitles: <button key="subtitles" className="v2-btn v2-btn-sm" title="Open this layer's subtitle list at this clip" onClick={() => openSubs(selected.track.id, pl.id)}><Ic g="≡" size={14} /> Subtitles</button>,
       "edit-code": <button key="edit-code" className="v2-btn v2-btn-sm" title="Edit HTML, CSS and JS with live preview" onClick={() => void openCode()}><Ic g="</>" size={14} /> Edit code</button>,
+      workspace: u.workspace && <button key="workspace" className="v2-btn v2-btn-sm primary" data-testid="open-workspace" title={u.workspace.title ?? u.workspace.label} onClick={() => openWorkspace(pl.id)}><Ic g={u.workspace.icon ?? u.inspectorIcon} size={14} /> {u.workspace.label}</button>,
     };
     const acts = u.inspectorActions.map((id) => actionsById[id]).filter((a): a is JSX.Element => !!a);
     return { ...base, ...(u.inspectorActions.length ? { actions: <>{acts}</> } : {}), tabs };
@@ -1367,7 +1381,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
       ...(sel.length <= 1 && promote.canPromote(comp, p.id) ? [{ label: "Promote to main track…", icon: "⤓", onSelect: () => setPromoteFor(p.id) }] : []),
       ...(ctxLink && sel.length === 1 ? [{ label: "Open in storyboard", icon: "board", onSelect: () => openStory(ctxLink.target) }] : []),
       ...(clipUi(p).editor === "code" && sel.length === 1 ? [{ label: "Edit code…", icon: "✎", onSelect: () => void openCode() }] : []),
-      ...(p.clipType === "scene" && sel.length <= 1 ? [{ label: "Edit scene…", icon: "scene", onSelect: () => { selectClip(p.id); setSceneEdit(p.id); } }] : []),
+      ...(clipWorkspace(p) && sel.length <= 1 ? [{ label: `${clipWorkspace(p)!.label}…`, icon: clipWorkspace(p)!.icon ?? clipUi(p).inspectorIcon, onSelect: () => { selectClip(p.id); openWorkspace(p.id); } }] : []),
       "sep",
       { label: `Delete${many}`, icon: "🗑", shortcut: "Del", danger: true, onSelect: () => delSel(false) },
       { label: "Ripple delete", icon: "🗑", shortcut: "⇧Del", danger: true, onSelect: () => delSel(true) },
@@ -1392,11 +1406,18 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
   );
   const canvasSize = previewCanvasSize(project.settings);
   useEffect(() => { player.draw(); }, [player, canvasSize.width, canvasSize.height, project.settings.background]);
-  const sceneEditPl = sceneEdit ? findPlacement(comp, sceneEdit)?.placement : undefined;
-  const sceneEditor = sceneEditPl && sceneEditPl.clipType === "scene" ? (
-    <SceneEditor key={sceneEditPl.id} engine={engine} project={project} placement={sceneEditPl} blobs={storage.blobs} mobile={mobile} time={time} playing={playing}
-      onSeek={seek} onTogglePlay={togglePlay} onClose={() => setSceneEdit(undefined)} onPrime={(k, d) => player.primeSceneDoc(k, d)} onPreview={(k, d) => player.previewSceneDoc(k, d)} mirror={mobile ? () => canvasRef.current : undefined} viewHost={() => canvasRef.current?.parentElement} />
-  ) : undefined;
+  // P102: a clip type's own editor fills the window: the host keeps only the program preview (a bare canvas, no
+  // transform handles or transport) for the workspace to place, plus toasts.
+  if (wsPl && wsDef) {
+    const wsPreview = <div className="v2-canvas-wrap v2-ws-canvas">{mediaLoading && <div className="v2-buffering" role="status" aria-live="polite" data-testid="preview-loading"><span className="v2-buffering-spin" aria-hidden="true" />Loading…</div>}<canvas ref={canvasRef} width={canvasSize.width} height={canvasSize.height} /></div>;
+    return (
+      <div className={`v2-app ${mobile ? "is-mobile" : "is-desktop"} is-workspace`} data-workspace={wsPl.clipType}>
+        <ClipWorkspaceHost key={wsPl.id} workspace={wsDef} engine={engine} project={project} placement={wsPl} blobs={storage.blobs} player={player} mobile={mobile} time={time} playing={playing}
+          onSeek={seek} onTogglePlay={togglePlay} onClose={closeWorkspace} preview={wsPreview} previewHost={() => canvasRef.current?.parentElement} toast={setToast} />
+        {toast && <div className="v2-toast" role="status" onClick={() => setToast(undefined)}><span>{toast}</span></div>}
+      </div>
+    );
+  }
   const preview = (
     <section className="v2-preview" aria-label="Preview" style={mobile ? { height: `${previewVh}dvh` } : undefined}>
       <div className={`v2-canvas-wrap${mobile && fsActive && previewOrientFallback() === "css-rotate" && needsCssRotate(fsOrient, vp.w, vp.h) ? " is-fs-rotate" : ""}`}>{mediaLoading && <div className="v2-buffering" role="status" aria-live="polite" data-testid="preview-loading"><span className="v2-buffering-spin" aria-hidden="true" />Loading…</div>}<canvas ref={canvasRef} width={canvasSize.width} height={canvasSize.height} onClick={onCanvasTap} title={mobile ? "Tap an element to select it · tap empty space to play/pause" : "Click an element to select it · click empty space to play/pause"} />
@@ -1528,7 +1549,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
             </span>
           </div>
           <PanelGrabber vh={previewVh} onChange={setPreviewVh} target={() => document.querySelector<HTMLElement>(".v2-app.is-mobile .v2-preview")} />
-          <Timeline onOpenTrack={openTrack} onTrackRange={(c) => void trackRange(c)} focus={focusGroup} engine={engine} project={project} time={time} playing={playing} onSeek={seek} selectedId={selectedId} selectedIds={sel} onToggleSelect={toggleClip} multiMode={multiMode} onSelect={selectClip} peaks={peaks} strips={strips} loads={clipLoads} pps={pps} onZoom={(z) => setPps(clampPps(z))} centered onPlayback={(p) => { stopAt.current = undefined; if (p) player.play(); else player.pause(); }} topLane={topLane} ripple={ripple} onTransition={onTransition} onEditSubs={openSubs} onEditLayer={editLayer} onEditCaption={editCaption} onMergeDraft={setMergeDraft} onMergePlay={mergePlay} expanded={expanded} onExpand={onExpand}
+          <Timeline onOpenClip={openWorkspace} onOpenTrack={openTrack} onTrackRange={(c) => void trackRange(c)} focus={focusGroup} engine={engine} project={project} time={time} playing={playing} onSeek={seek} selectedId={selectedId} selectedIds={sel} onToggleSelect={toggleClip} multiMode={multiMode} onSelect={selectClip} peaks={peaks} strips={strips} loads={clipLoads} pps={pps} onZoom={(z) => setPps(clampPps(z))} centered onPlayback={(p) => { stopAt.current = undefined; if (p) player.play(); else player.pause(); }} topLane={topLane} ripple={ripple} onTransition={onTransition} onEditSubs={openSubs} onEditLayer={editLayer} onEditCaption={editCaption} onMergeDraft={setMergeDraft} onMergePlay={mergePlay} expanded={expanded} onExpand={onExpand}
             thumbs={thumbs} onAddMedia={() => setPicker("main")}
             timeLabel={<button type="button" className="v2-time-go" aria-label={`Go to time (now ${formatTimecode(time, project.settings.fps)})`} title="Go to an exact time" data-testid="time-go" onClick={() => setGotoOpen(true)}><b>{formatTimecode(time, project.settings.fps).slice(0, 5)}</b> / {formatTimecode(duration, project.settings.fps).slice(0, 5)}</button>}
             sideColumn={<>
@@ -1573,7 +1594,6 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
           {textOpen && selected && isText && <Sheet label="Text" className="v2-msheet-insp" snapTo={animLoop ? 0 : undefined} extra={scopeChip || undefined} onClose={closeAnim}><TextPanel engine={engine} placement={effSel} track={selTrack} onAnimPicked={() => setAnimLoop(true)} time={time} playing={playing} onSeek={seek} onTogglePlay={togglePlay} /></Sheet>}
           {transFor && cutOf(comp, transFor) && <Sheet label="Transitions" head={false} dim={false} className="v2-trans-sheet" onClose={() => setTransFor(undefined)}><TransitionPicker key={transFor} engine={engine} comp={comp} placementId={transFor} thumbs={thumbs} onPreview={previewCut} onToast={setToast} onNewCode={() => createCodeRole("transition")} onDone={() => setTransFor(undefined)} /></Sheet>}
           {fxOpen && <Sheet label="Effects" className="v2-msheet-insp" onClose={() => setFxOpen(false)}><EffectPicker engine={engine} at={time} placement={isEffect ? selected!.placement : undefined} onAdded={(id) => setSel([id])} onClose={() => setFxOpen(false)} onNewCode={() => createCodeRole("effect")} onEditCode={(id) => void editCodeAsset(id)} /></Sheet>}
-          {sceneEditor}
           {gotoOpen && <GoToTimeSheet time={time} duration={duration} fps={project.settings.fps} onSeek={seek} onClose={() => setGotoOpen(false)} />}
           {paramsOpen && selected && isHtml && <Sheet label="Clip params" className="v2-msheet-insp" onClose={() => setParamsOpen(false)}><HtmlParamsPanel engine={engine} project={project} placement={selected.placement} blobs={storage.blobs} onEditCode={() => { setParamsOpen(false); void openCode(); }} /></Sheet>}
           {pluginInfo && selected && pluginMetaOf(selected.placement.clipType) && <Sheet label="Plugin" className="v2-msheet-insp" onClose={() => setPluginInfo(false)}><PluginClipPanel project={project} placement={selected.placement} part="details" onRetry={retryPlugin} onReview={(id) => { setPluginInfo(false); plugins.review(id); }} updateTo={pluginUpdateOf(selected.placement.clipType)} onUpdate={(id) => { setPluginInfo(false); plugins.update(id); }} /></Sheet>}
@@ -1581,7 +1601,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
           {animOpen && !textOpen && selected && isText && <Sheet label="Animation" className="v2-msheet-insp v2-anim-sheet" snapTo={animLoop ? 0 : undefined} extra={scopeChip || undefined} onClose={closeAnim}><AnimationPicker engine={engine} placement={selected.placement} onPicked={() => setAnimLoop(true)} /></Sheet>}
         </>
       ) : (
-        <div className="v2-dshell" style={{ gridTemplateColumns: `${lay.leftOpen ? lay.left : 0}px ${lay.leftOpen ? 5 : 0}px minmax(0,1fr) ${lay.rightOpen ? 5 : 0}px ${lay.rightOpen ? lay.right : 0}px`, gridTemplateRows: `minmax(0,1fr) 5px ${sceneEditor ? Math.max(lay.timeline, SCENE_EDITOR_MIN_H) : lay.timeline}px` }}>
+        <div className="v2-dshell" style={{ gridTemplateColumns: `${lay.leftOpen ? lay.left : 0}px ${lay.leftOpen ? 5 : 0}px minmax(0,1fr) ${lay.rightOpen ? 5 : 0}px ${lay.rightOpen ? lay.right : 0}px`, gridTemplateRows: `minmax(0,1fr) 5px ${lay.timeline}px` }}>
           {lay.leftOpen && <div className="v2-dpane v2-dpane-left">{assetBrowser}</div>}
           {pickerEl}
           {lay.leftOpen && <Splitter label="Resize asset panel" value={lay.left} dir="right" min={LIMITS.left[0]} max={LIMITS.left[1]} onChange={(v) => resize({ left: v })} onCommit={commitSizes} onReset={() => { resize({ left: DEFAULT_SIZES.left }); commitSizes(); }} />}
@@ -1589,10 +1609,9 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
           {lay.rightOpen && <Splitter label="Resize inspector" value={lay.right} dir="left" min={LIMITS.right[0]} max={LIMITS.right[1]} onChange={(v) => resize({ right: v })} onCommit={commitSizes} onReset={() => { resize({ right: DEFAULT_SIZES.right }); commitSizes(); }} />}
           {lay.rightOpen && insp && <div className="v2-dpane v2-dpane-right"><Inspector key={insp.title === "Project" ? "project" : selectedId ?? insp.title} {...insp} tab={itab} onTab={setItab} /></div>}
           <div className="v2-dsplit-h"><Splitter label="Resize timeline" value={lay.timeline} dir="up" min={LIMITS.timeline[0]} max={LIMITS.timeline[1]} onChange={(v) => resize({ timeline: v })} onCommit={commitSizes} onReset={() => { resize({ timeline: DEFAULT_SIZES.timeline }); commitSizes(); }} /></div>
-          <section className="v2-timeline-panel v2-dtimeline" aria-label={sceneEditor ? "Scene editor" : "Timeline"}>
-            {sceneEditor}
-            {!sceneEditor && desktopToolbar}
-            {!sceneEditor && <Timeline onOpenTrack={openTrack} onTrackRange={(c) => void trackRange(c)} focus={focusGroup} onFocusGroup={(g) => { setSel([]); setMenu(g && g !== "main" ? g : "root"); }} engine={engine} project={project} time={time} playing={playing} onSeek={seek} selectedId={selectedId} selectedIds={sel} onToggleSelect={toggleClip} multiMode={multiMode} onSelect={selectClip} peaks={peaks} strips={strips} loads={clipLoads} thumbs={thumbs} pps={pps} onZoom={(z) => setPps(clampPps(z))} centered={false} topLane={topLane} ripple={ripple} onTransition={onTransition} onEditSubs={openSubs} onEditLayer={editLayer} onEditCaption={editCaption} onDropData={onDropData} onContextMenu={openCtx} onMergeDraft={setMergeDraft} onMergePlay={mergePlay} />}
+          <section className="v2-timeline-panel v2-dtimeline" aria-label="Timeline">
+            {desktopToolbar}
+            <Timeline onOpenClip={openWorkspace} onOpenTrack={openTrack} onTrackRange={(c) => void trackRange(c)} focus={focusGroup} onFocusGroup={(g) => { setSel([]); setMenu(g && g !== "main" ? g : "root"); }} engine={engine} project={project} time={time} playing={playing} onSeek={seek} selectedId={selectedId} selectedIds={sel} onToggleSelect={toggleClip} multiMode={multiMode} onSelect={selectClip} peaks={peaks} strips={strips} loads={clipLoads} thumbs={thumbs} pps={pps} onZoom={(z) => setPps(clampPps(z))} centered={false} topLane={topLane} ripple={ripple} onTransition={onTransition} onEditSubs={openSubs} onEditLayer={editLayer} onEditCaption={editCaption} onDropData={onDropData} onContextMenu={openCtx} onMergeDraft={setMergeDraft} onMergePlay={mergePlay} />
           </section>
         </div>
       )}

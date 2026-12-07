@@ -71,6 +71,14 @@ export interface SceneEditorProps {
   drafts?: SceneDraftStore;
   /** P81a (desktop): the program preview's box; the Edit view is drawn over it (else inside the editor). */
   viewHost?: () => HTMLElement | null | undefined;
+  /**
+   * P102 (workspace): the program preview, placed by the editor as its stage (the Edit view goes over it). With it the
+   * editor is the whole window (desktop: stage and properties side by side, the scene timeline below; phone: stage on
+   * top) and its close button is "Back to the timeline"; without it the editor is a panel / sheet as before.
+   */
+  preview?: ReactNode;
+  /** P102: the host's toast. */
+  onToast?: (message: string) => void;
 }
 
 const LANE = 48;
@@ -113,6 +121,8 @@ interface Draft { doc: SceneDoc; index: number; edge: RetimeEdge; at: number; du
 export function SceneEditor(props: SceneEditorProps) {
   const { engine, project, placement, blobs, mobile, time, playing, onSeek, onTogglePlay, onClose, onPrime, onPreview, mirror } = props;
   const drafts = props.drafts ?? sceneDrafts();
+  /** P102: open as the clip type's workspace (the whole window, the preview as its stage). */
+  const ws = props.preview !== undefined;
   const version = versionOfPlacement(project, placement);
   const blobKey = version?.media.blobKey;
   const asset = project.assets[placement.source.assetId];
@@ -342,13 +352,15 @@ export function SceneEditor(props: SceneEditorProps) {
   const errors = issues.filter((i) => i.level === "error").length;
   const header = (
     <header className="v2-sed-head">
-      <button type="button" className="v2-icon v2-sed-close" aria-label="Close scene editor" title={dirty ? "Close (asks before discarding unsaved changes) · Esc" : "Close the scene editor (Esc)"} onClick={requestClose}><Ic g="✕" size={20} /></button>
+      {ws
+        ? <button type="button" className="v2-btn v2-sed-back" aria-label="Back to the timeline" title={dirty ? "Back to the timeline (asks before discarding unsaved changes) · Esc" : "Back to the timeline (Esc)"} onClick={requestClose}><Ic g="anim-in" size={18} />{!mobile && <span>Timeline</span>}</button>
+        : <button type="button" className="v2-icon v2-sed-close" aria-label="Close scene editor" title={dirty ? "Close (asks before discarding unsaved changes) · Esc" : "Close the scene editor (Esc)"} onClick={requestClose}><Ic g="✕" size={20} /></button>}
       <strong className="v2-sed-title"><Ic g="scene" size={16} /> {doc?.name || asset?.name || "3D scene"}</strong>
       <span className="v2-sed-ver" title="The scene version this clip shows">v{vIndex || "?"}{dirty ? " · edited" : ""}{busy ? " · saving…" : ""}</span>
       <span className="v2-spacer" />
       <button type="button" className="v2-icon" aria-label="Undo" title={work?.past.length ? `Undo ${work.past.at(-1)!.label}` : "Undo"} disabled={!work?.past.length} onClick={undo}><Ic g="↶" size={18} /></button>
       <button type="button" className="v2-icon" aria-label="Redo" title={work?.future.length ? `Redo ${work.future[0].label}` : "Redo"} disabled={!work?.future.length} onClick={redo}><Ic g="↷" size={18} /></button>
-      {!mobile && <button type="button" className="v2-btn v2-sed-cancel" onClick={requestClose} title="Close without saving (asks first when something changed)">Cancel</button>}
+      {!mobile && !ws && <button type="button" className="v2-btn v2-sed-cancel" onClick={requestClose} title="Close without saving (asks first when something changed)">Cancel</button>}
       <button type="button" className="v2-btn primary v2-sed-save" disabled={!dirty || busy} onClick={() => setDialog("save")} title="Save the scene: replace the current version or add a new one"><Ic g="✓" size={16} /> Save</button>
     </header>
   );
@@ -374,7 +386,7 @@ export function SceneEditor(props: SceneEditorProps) {
 
   if (!doc) {
     const err = loaded?.key === blobKey ? loaded?.error : undefined;
-    return <div className={`v2-scene-editor ${mobile ? "is-phone" : "is-desk"}`} role="dialog" aria-label="Scene editor">{header}<p className="v2-abnote">{err ?? "Loading scene…"}</p></div>;
+    return <div className={`v2-scene-editor ${mobile ? "is-phone" : "is-desk"}${ws ? " is-workspace" : ""}`} role="dialog" aria-label="Scene editor">{header}<p className="v2-abnote">{err ?? "Loading scene…"}</p></div>;
   }
 
   const fps = project.settings.fps > 0 ? project.settings.fps : 30;
@@ -715,7 +727,7 @@ export function SceneEditor(props: SceneEditorProps) {
       {!mobile && gzInfoEl}
     </div>
   );
-  const viewHost = !mobile && editView ? props.viewHost?.() : undefined;
+  const viewHost = !mobile && editView && !ws ? props.viewHost?.() : undefined;
 
   // P80 (phone): context actions for the selection, like the main timeline's bottom toolbar; a section opens in a sheet.
   const ctxTool = (icon: string, label: string, run: () => void, opts: { on?: boolean; danger?: boolean; title?: string } = {}) =>
@@ -788,7 +800,7 @@ export function SceneEditor(props: SceneEditorProps) {
   </p>;
 
   return (<SceneLibraryContext.Provider value={libraryHost}>
-    <div ref={rootRef} tabIndex={-1} className={`v2-scene-editor ${mobile ? "is-phone" : "is-desk"}`} role="dialog" aria-label="Scene editor" data-testid="scene-editor" onKeyDown={(e) => {
+    <div ref={rootRef} tabIndex={-1} className={`v2-scene-editor ${mobile ? "is-phone" : "is-desk"}${ws ? " is-workspace" : ""}`} role="dialog" aria-label="Scene editor" data-testid="scene-editor" onKeyDown={(e) => {
       // Inside the editor the app's shortcuts are off (it is a dialog); these few work here, never in a field.
       // Esc: a field with typed changes reverts them first (it stops the key); otherwise it closes the editor (asking
       // first when there are unsaved changes).
@@ -805,16 +817,33 @@ export function SceneEditor(props: SceneEditorProps) {
     }}>
       {header}
       {banner}
-      {mobile && (editView || (mirror && <Mirror source={mirror} />))}
-      {mobile && editView && gzInfoEl}
-      {!mobile && editView && (viewHost ? createPortal(editView, viewHost) : editView)}
-      {toolbar}
-      {mobile ? <>
+      {ws ? (mobile ? <>
+        <div className="v2-sed-stage" data-testid="scene-stage">{props.preview}{editView}</div>
+        {editView && gzInfoEl}
+        {toolbar}
         <div className="v2-sed-body">{tracksEl}</div>
         {note && <p className="v2-abnote v2-sed-note" role="status">{note}</p>}
         {ctxBar}
         {partSheet}
-      </> : <div className="v2-sed-body">{tracksEl}{panel}</div>}
+      </> : <>
+        <div className="v2-sed-main">
+          <div className="v2-sed-stage" data-testid="scene-stage">{props.preview}{editView}</div>
+          {panel}
+        </div>
+        {toolbar}
+        <div className="v2-sed-body is-tracks">{tracksEl}</div>
+      </>) : <>
+        {mobile && (editView || (mirror && <Mirror source={mirror} />))}
+        {mobile && editView && gzInfoEl}
+        {!mobile && editView && (viewHost ? createPortal(editView, viewHost) : editView)}
+        {toolbar}
+        {mobile ? <>
+          <div className="v2-sed-body">{tracksEl}</div>
+          {note && <p className="v2-abnote v2-sed-note" role="status">{note}</p>}
+          {ctxBar}
+          {partSheet}
+        </> : <div className="v2-sed-body">{tracksEl}{panel}</div>}
+      </>}
       {dialogs}
     </div>
   </SceneLibraryContext.Provider>

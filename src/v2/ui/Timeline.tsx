@@ -20,6 +20,8 @@ interface Props {
   onEditLayer?: (trackId: string) => void;
   /** P60: open Caption style for a text/subtitle track. */
   onEditCaption?: (trackId: string) => void;
+  /** P102: double-click on a clip whose type has its own editor (`ClipTypeUi.workspace`) opens it. */
+  onOpenClip?: (placementId: string) => void;
   /** Mobile: the expanded group (lifted so the bottom toolbar's ‹ can collapse it). */
   expanded?: ops.TrackGroup;
   onExpand?: (g: ops.TrackGroup | undefined) => void;
@@ -95,7 +97,7 @@ export const SIDE_W = 184;
 /** P30-SCROLL: the view stays under user control this long after the last user scroll event (covers iOS momentum gaps). */
 export const USER_SCROLL_IDLE_MS = 180;
 
-export function Timeline({ engine, project, time, playing, onSeek, selectedId, selectedIds, onToggleSelect, multiMode, onSelect, pps, onZoom, centered, thumbs, peaks, strips, loads, onAddMedia, sideColumn, timeLabel, topLane, ripple, onTransition, expanded: expandedProp, onExpand, focus, onEditLayer, onEditSubs, onEditCaption, onFocusGroup, onDropData, onContextMenu, onPlayback, onMergeDraft, onMergePlay, onOpenTrack, onTrackRange }: Props) {
+export function Timeline({ engine, project, time, playing, onSeek, selectedId, selectedIds, onToggleSelect, multiMode, onSelect, pps, onZoom, centered, thumbs, peaks, strips, loads, onAddMedia, sideColumn, timeLabel, topLane, ripple, onTransition, expanded: expandedProp, onExpand, focus, onEditLayer, onEditSubs, onEditCaption, onOpenClip, onFocusGroup, onDropData, onContextMenu, onPlayback, onMergeDraft, onMergePlay, onOpenTrack, onTrackRange }: Props) {
   const comp = project.compositions[project.rootCompositionId];
   const scrollRef = useRef<HTMLDivElement>(null);
   const [gesture, setGesture] = useState<Gesture>();
@@ -486,7 +488,8 @@ export function Timeline({ engine, project, time, playing, onSeek, selectedId, s
                 return (
                   <div key={p.id} className={`v2-clip clip-${p.clipType} ${inSel ? "is-selected" : ""} ${loads?.has(p.id) ? "is-loading" : ""} ${clipNoThumb(p, thumbs, strips) ? "is-nothumb" : ""} ${clipKindClass(p)}`} data-placement-id={p.id}
                     style={{ left: toPx(p.startTicks), width: Math.max(4, toPx(p.durationTicks)), ...clipThumbStyle(p, thumbs, strips) }}
-                    onPointerDown={(e) => onClipDown(e, p.id, t.id, p.startTicks)} title={u.titlePrefix ? `${u.titlePrefix}${name}` : name}>
+                    onPointerDown={(e) => onClipDown(e, p.id, t.id, p.startTicks)} title={`${u.titlePrefix ? `${u.titlePrefix}${name}` : name ?? ""}${onOpenClip && u.workspace ? ` — double-click to ${u.workspace.label.toLowerCase()}` : ""}`}
+                    onDoubleClick={onOpenClip && u.workspace ? (e) => { e.stopPropagation(); onOpenClip(p.id); } : undefined}>
                     <ClipBody p={p} track={t} isMain={t.id === main?.id} project={project} pps={pps} strips={strips} peaks={peaks} loads={loads} />
                     {sel && <>
                       <div className="v2-handle left" aria-label="Trim start" onPointerDown={(e) => onTrimDown(e, p.id, "left", p.startTicks)} />

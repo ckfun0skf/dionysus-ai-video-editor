@@ -12,11 +12,13 @@
  * `placeholderUi` (the P35 hatched card, checked before any type lookup), and a `clipType` this build does not register
  * gets `UNKNOWN_CLIP_UI` (a card naming the missing type and a read-only inspector tab).
  */
-import type { CSSProperties, ReactNode } from "react";
+import type { ComponentType, CSSProperties, ReactNode } from "react";
 import type { MediaKind, Placement, Project } from "../domain";
 import { CLIP_TYPES, coreOf, isKnownClipType, isPlaceholder, isPluginEnabled, pluginIssueOf, pluginMetaOf, unknownSlateText, variantOf } from "../clipTypes";
+import type { Engine } from "../engine";
+import type { BlobStore } from "../ports";
 import { Ic, pluginIconKey } from "./Icon";
-import { pluginStatus } from "../render";
+import { pluginStatus, type Player } from "../render";
 
 export type WaveKind = "audio" | "video";
 
@@ -24,11 +26,60 @@ export type WaveKind = "audio" | "video";
  * in point available), `transition` (the clip starts a cut). `label` renames a tab (text shows Basic as "Transform"). */
 export type InspectorTabId = "basic" | "speed" | "audio" | "chroma" | "transition" | "text" | "effect" | "params" | "colour" | "unknown" | "scene" | "plugin";
 export type InspectorTabRef = InspectorTabId | { id: InspectorTabId; label: string };
-/** Buttons in the desktop inspector header (P70); `edit-all` only for a clip on a styled text layer. */
-export type InspectorActionId = "edit-all" | "caption-style" | "subtitles" | "edit-code";
-/** Primary tools on the mobile clip toolbar (P70); a nested list is "the first of these that applies". */
-export type ToolId = "adjust" | "audio" | "speed" | "link" | "to-main" | "colour" | "fx" | "style" | "anim" | "subs" | "params" | "code" | "edit-audio" | "scene" | "plugin" | "plugin-params";
+/** Buttons in the desktop inspector header (P70); `edit-all` only for a clip on a styled text layer. `workspace` opens
+ * the type's own editor (P102; only for a type that declares `workspace`). */
+export type InspectorActionId = "edit-all" | "caption-style" | "subtitles" | "edit-code" | "workspace";
+/** Primary tools on the mobile clip toolbar (P70); a nested list is "the first of these that applies". `workspace`
+ * opens the type's own editor (P102). */
+export type ToolId = "adjust" | "audio" | "speed" | "link" | "to-main" | "colour" | "fx" | "style" | "anim" | "subs" | "params" | "code" | "edit-audio" | "scene" | "plugin" | "plugin-params" | "workspace";
 export type ToolRef = ToolId | ToolId[];
+
+/**
+ * P102: what the host hands a clip type's own editor (its workspace). The workspace owns the whole window while it is
+ * open: the host draws none of its own chrome (header, asset browser, inspector, timeline, Code panels), only the
+ * program preview the workspace places with `preview`.
+ *
+ * The rules a workspace keeps (docs/v2/CLIP_PLUGIN_ARCHITECTURE.md §9): every change it stores is ONE project undo step
+ * through `engine.dispatch` (a type whose data lives in an asset version saves a version: Replace current or Save as new
+ * version, like the scene editor), anything it can do is also reachable by the type's agent tools (`core.agent`), and
+ * `onClose` always works (it may ask first about unsaved changes).
+ */
+export interface ClipWorkspaceProps {
+  engine: Engine;
+  project: Project;
+  /** The clip being edited (the host closes the workspace when it disappears, e.g. after an undo). */
+  placement: Placement;
+  blobs: BlobStore;
+  /** The program preview's player (seek, play, and type-specific previews such as `previewSceneDoc`). */
+  player: Player;
+  /** Phone layout (narrow screen, touch): the workspace fills the screen. */
+  mobile: boolean;
+  /** Timeline time (ticks) and transport. */
+  time: number;
+  playing: boolean;
+  onSeek(ticks: number): void;
+  onTogglePlay(): void;
+  /** Back to the timeline. */
+  onClose(): void;
+  /** The program preview (the canvas the player draws). Place it once in the workspace's layout. */
+  preview: ReactNode;
+  /** The preview's box once mounted (overlays such as the 3D Edit view go over it). */
+  previewHost(): HTMLElement | null | undefined;
+  /** Show a short message (the host's toast). */
+  toast(message: string): void;
+}
+
+/** P102: a clip type's own full editor (opt-in). Types without one keep the inspector, sheets and timeline as before. */
+export interface ClipWorkspace {
+  /** Short action label: on the context menu, the inspector header button and the phone clip toolbar ("Edit scene"). */
+  label: string;
+  /** One line telling what the editor is for (tooltips). */
+  title?: string;
+  /** Toolbar / button icon (ui/Icon.tsx key; default the type's `inspectorIcon`). */
+  icon?: string;
+  /** The editor component, loaded the first time it opens (keeps it out of the startup bundle). */
+  load(): Promise<{ default: ComponentType<ClipWorkspaceProps> }>;
+}
 
 export interface ClipTypeUi {
   /** The clip type id (folder name). */
@@ -84,9 +135,15 @@ export interface ClipTypeUi {
   linkedAudio?: boolean;
   /** Fades and keyframes live in the Audio tab (the type has no Basic tab). */
   transformInAudioTab?: boolean;
+  /**
+   * P102: the type's own full editor. When set, opening the clip (double-click on the timeline, the context menu, the
+   * inspector header button or the `workspace` phone tool) shows this editor ALONE in place of the whole video editor,
+   * with a way back to the timeline. Omitted: the clip is edited in the inspector, sheets and timeline as before.
+   */
+  workspace?: ClipWorkspace;
 }
 
-type Optional = "body" | "background" | "icon" | "emptyName" | "titlePrefix" | "kindClass" | "editor";
+type Optional = "body" | "background" | "icon" | "emptyName" | "titlePrefix" | "kindClass" | "editor" | "workspace";
 export type ResolvedClipTypeUi = Required<Omit<ClipTypeUi, Optional>> & Pick<ClipTypeUi, Optional>;
 
 /** A plain media clip: named after its asset, thumbnail background, a waveform when there are peaks. */
@@ -122,6 +179,14 @@ export function checkClipTypeUi(u: unknown, folder: string): string[] {
   if (typeof x.id === "string" && !CLIP_TYPES.core(x.id)) out.push(`no clip type "${x.id}" is registered (add clipTypes/${x.id}/core.ts)`);
   for (const k of ["name", "body", "background", "waveform", "inspectorTitle"] as const) if (x[k] !== undefined && typeof x[k] !== "function") out.push(`${k} must be a function`);
   if (x.assetThumb !== undefined && !["frame", "html", "none"].includes(x.assetThumb)) out.push(`assetThumb must be "frame", "html" or "none"`);
+  if (x.workspace !== undefined) {
+    const w = x.workspace as Partial<ClipWorkspace> | null;
+    if (!w || typeof w !== "object") out.push("workspace must be an object { label, load }");
+    else {
+      if (typeof w.label !== "string" || !w.label.trim()) out.push("workspace.label must be a non-empty string");
+      if (typeof w.load !== "function") out.push("workspace.load must be a function returning import(\"…\")");
+    }
+  }
   return out;
 }
 
@@ -260,5 +325,7 @@ export const clipUi = (p: Placement): ResolvedClipTypeUi => {
   const id = variantOf(p);
   return CLIP_TYPE_UIS.get(id) ?? (isKnownClipType(id) ? DEFAULT_CLIP_UI : UNKNOWN_CLIP_UI);
 };
+/** P102: the clip's own full editor, if its type declares one (placeholders, plugins and unknown types never do). */
+export const clipWorkspace = (p: Placement): ClipWorkspace | undefined => clipUi(p).workspace;
 /** The UI for an asset kind (thumbnails and previews of the Media panel and timeline). */
 export const assetUi = (kind: MediaKind | string): ResolvedClipTypeUi => CLIP_TYPE_UIS.get(kind) ?? DEFAULT_CLIP_UI;
