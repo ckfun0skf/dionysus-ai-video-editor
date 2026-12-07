@@ -50,7 +50,7 @@ export async function importSamplerPack(blobs: { put(key: string, blob: Blob): P
     } else inputs.push({ path: e.path, bytes: e.bytes });
   }
   const zipName = files.length === 1 && isZip(files[0]) ? files[0].name.replace(/\.zip$/i, "") : undefined;
-  const plan = planSamplerPack(inputs, { ...opts, name: opts.name ?? zipName });
+  const plan = planSamplerPack(inputs, { ...opts, defaultName: opts.defaultName ?? zipName });
   if ("error" in plan) return plan;
   const byPath = new Map(all.map((e) => [e.path, e]));
   const id = samplerPackId(store, plan.name);

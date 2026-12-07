@@ -35,7 +35,7 @@ export const MAX_PACK_FILES = 256;
 export const PACK_AUDIO_EXT: Record<string, string> = { wav: "audio/wav", mp3: "audio/mpeg", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", flac: "audio/flac", m4a: "audio/mp4", aac: "audio/aac" };
 const NOT_EVERYWHERE = new Set(["ogg", "oga", "opus", "flac"]);
 export const packAudioExt = (name: string): string | undefined => { const e = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase(); return e && e in PACK_AUDIO_EXT ? e : undefined; };
-const mb = (n: number) => `${(n / 1048576).toFixed(n < 10 * 1048576 ? 1 : 0)} MB`;
+const mb = (n: number) => { const m = n / 1048576; return `${Number.isInteger(m) ? m : m.toFixed(1)} MB`; };
 
 // ---------------------------------------------------------------- project store
 
@@ -258,7 +258,7 @@ export function parseSfz(text: string): { regions: SfzRegion[]; attack?: number;
 
 /** A file offered to an import: its path in the zip / its name, its size, and the text of manifest and .sfz files. */
 export interface PackInputFile { path: string; bytes: number; text?: string }
-export interface PackImportOptions { name?: string; kind?: "sustain" | "decay"; license?: string; source?: string; attack?: number; release?: number }
+export interface PackImportOptions { name?: string; /** A name when neither `name` nor a manifest gives one (a zip's name). */ defaultName?: string; kind?: "sustain" | "decay"; license?: string; source?: string; attack?: number; release?: number }
 export interface PackPlan {
   name: string;
   /** Zones with `file` = a stored name (a key of `files`). */
@@ -343,7 +343,7 @@ export function planSamplerPack(input: PackInputFile[], opts: PackImportOptions 
     if (missing.length) warnings.push(`${missing.length} region${missing.length > 1 ? "s name samples" : " names a sample"} not in the pack (skipped): ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ", …" : ""}.`);
     if (!zones.length) return { error: `None of the samples ${baseName(sfzFile.path)} names are in the pack.` };
     if (s.ignored.length) warnings.push(`SFZ opcodes not supported (ignored): ${s.ignored.slice(0, 12).join(", ")}${s.ignored.length > 12 ? ", …" : ""}. Supported: ${SFZ_OPCODES.join(", ")}.`);
-    base = { name: baseName(sfzFile.path).replace(/\.sfz$/i, ""), ...(s.attack !== undefined ? { attack: s.attack } : {}), ...(s.release !== undefined ? { release: s.release } : {}) };
+    base = { ...(s.attack !== undefined ? { attack: s.attack } : {}), ...(s.release !== undefined ? { release: s.release } : {}) };
   } else {
     const named: { f: PackInputFile; midi: number; layer?: { label: string; rank: number } }[] = [];
     const unmapped: string[] = [];
@@ -384,7 +384,7 @@ export function planSamplerPack(input: PackInputFile[], opts: PackImportOptions 
   const kind = opts.kind ?? base.kind ?? "decay";
   const roots = zones.map((z) => z.root);
   const range: [number, number] = [Math.min(...roots), Math.max(...roots)];
-  const name = (opts.name?.trim() || base.name || "My instrument").slice(0, 60);
+  const name = (opts.name?.trim() || base.name || opts.defaultName?.trim() || (sfzFile ? baseName(sfzFile.path).replace(/\.sfz$/i, "") : "") || "My instrument").slice(0, 60);
   const manifest: SamplerManifest = {
     format: SAMPLER_PACK_FORMAT, id: "", name, kind,
     attack: opts.attack ?? base.attack ?? (kind === "sustain" ? 0.02 : 0.003),
