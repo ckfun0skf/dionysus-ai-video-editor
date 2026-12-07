@@ -135,7 +135,7 @@ describe("P74 scene clip type", () => {
     const u = clipUi(pl);
     expect(u).toMatchObject({ id: "scene", icon: "scene", kindClass: "is-scene", inspectorIcon: "scene", speed: false, volume: false, assetThumb: "none" });
     expect(u.inspectorTabs).toEqual(["scene", "basic", "chroma", "transition"]);
-    // P75: the scene editor first on the phone toolbar, so it is reachable at 390 px; P102: it is the type's workspace.
+    // P75: the scene editor first on the phone toolbar, so it is reachable at 390 px; P103: it is the type's workspace.
     expect(u.toolbarMain).toEqual(["workspace", "adjust"]);
     expect(u.toolbar).toEqual(["workspace", "adjust", "link", "to-main"]);
     expect(u.inspectorActions).toEqual(["workspace"]);

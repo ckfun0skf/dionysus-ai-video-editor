@@ -11,7 +11,7 @@ import { ASSET_MIME, hasFiles, setDragItem } from "./dnd";
 export const BROWSER_TABS = [
   { id: "video", label: "Video", icon: "▭" },
   { id: "photo", label: "Photo", icon: "image" },
-  // P103: 3D scenes have their own tab (they were under Code).
+  // P104: 3D scenes have their own tab (they were under Code).
   { id: "scene", label: "3D", icon: "scene" },
   { id: "code", label: "Code", icon: "</>" },
   { id: "stickers", label: "Stickers", icon: "sticker" },

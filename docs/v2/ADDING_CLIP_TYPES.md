@@ -31,7 +31,7 @@ You do **not** write any of this per type:
   `get_timeline` marks it `unknown: true`. So never rename or remove a shipped id.
 - Layer order, transitions, effects and their scopes, blend modes, masks, crop, the clip box and hit tests, hidden
   tracks, undo, save and load, copy and paste, move, trim, split, ripple.
-- **A focused editor window** (P102), if you declare `workspace` in `ui.tsx`: the host hides all of its own chrome,
+- **A focused editor window** (P103), if you declare `workspace` in `ui.tsx`: the host hides all of its own chrome,
   gives your editor the preview canvas and a Back to the timeline, and wires every entry point (step 4).
 
 ## Step by step
@@ -74,7 +74,7 @@ You do **not** write any of this per type:
    `timeTools`, `inOutFrames`, `linkedAudio`, `editor`, `extraTools`). A new panel is a host change in `V2App.tsx`
    (`tabsById`), named by id here.
 
-   **Its own editor (optional, P102).** A type with a world of its own (the 3D scene: characters, cameras, lights and
+   **Its own editor (optional, P103).** A type with a world of its own (the 3D scene: characters, cameras, lights and
    its own event timeline) can declare `workspace: { label, title?, icon?, load: () => import("../../ui/MyWorkspace") }`.
    The workspace module (ui layer, under `src/v2/ui/`) default-exports a component taking `ClipWorkspaceProps`
    (`ui/clipTypeUi.tsx`). When the clip is opened (double-click on the timeline, `<label>…` in the context menu,

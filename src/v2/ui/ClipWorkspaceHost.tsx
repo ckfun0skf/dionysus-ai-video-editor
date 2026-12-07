@@ -3,7 +3,7 @@ import type { ClipWorkspace, ClipWorkspaceProps } from "./clipTypeUi";
 import { Ic } from "./Icon";
 
 /**
- * P102: the host side of a clip type's own editor (`ClipTypeUi.workspace`). The editor module is loaded the first time
+ * P103: the host side of a clip type's own editor (`ClipTypeUi.workspace`). The editor module is loaded the first time
  * it opens (one lazy component per workspace, kept for later opens) and fills the window while open; until it has
  * loaded, and if it fails to load or throws while rendering, a plain screen with a Back to the timeline button shows
  * instead (the project is never touched by a failure here).

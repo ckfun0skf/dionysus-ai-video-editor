@@ -23,7 +23,7 @@ export function shotSummary(r: FilmShotReport): string {
   return [`Filmed: ${r.made} Shots: ${r.shots}.`, r.fixed.length ? `Fixed: ${r.fixed.join(" ")}` : "", r.open.length ? `Still open: ${r.open.join(" ")}` : "The review found nothing to fix.", r.skipped?.length ? `Skipped: ${r.skipped.join(" ")}` : ""].filter(Boolean).join(" ");
 }
 
-export function SceneShotSection({ doc, edit, host, all, sample = false }: { doc: SceneDoc; edit: Edit; host?: SceneLibraryHost & { placement?: Placement }; all: boolean; /** P103: the untouched sample scene: a place is picked by default and it is replaced without asking. */ sample?: boolean }) {
+export function SceneShotSection({ doc, edit, host, all, sample = false }: { doc: SceneDoc; edit: Edit; host?: SceneLibraryHost & { placement?: Placement }; all: boolean; /** P104: the untouched sample scene: a place is picked by default and it is replaced without asking. */ sample?: boolean }) {
   const lib = host?.project.sceneLibrary;
   const templates = useMemo(() => sceneTemplateList(lib), [lib]);
   const [tpl, setTpl] = useState(doc.objects.length && !sample ? THIS_SCENE : templates[0].id);

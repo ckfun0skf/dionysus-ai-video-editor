@@ -72,22 +72,22 @@ export interface SceneEditorProps {
   /** P81a (desktop): the program preview's box; the Edit view is drawn over it (else inside the editor). */
   viewHost?: () => HTMLElement | null | undefined;
   /**
-   * P102 (workspace): the program preview, placed by the editor as its stage (the Edit view goes over it). With it the
+   * P103 (workspace): the program preview, placed by the editor as its stage (the Edit view goes over it). With it the
    * editor is the whole window (desktop: stage and properties side by side, the scene timeline below; phone: stage on
    * top) and its close button is "Back to the timeline"; without it the editor is a panel / sheet as before.
    */
   preview?: ReactNode;
-  /** P102: the host's toast. */
+  /** P103: the host's toast. */
   onToast?: (message: string) => void;
   /**
-   * P103: the side panel's page with the scene selected (desktop): one page at a time (Start, Place, Style, Film,
-   * Direct, World, Lights, Settings) or "all" (every section in one column, as before P103). Default: "start" in the
+   * P104: the side panel's page with the scene selected (desktop): one page at a time (Start, Place, Style, Film,
+   * Direct, World, Lights, Settings) or "all" (every section in one column, as before P104). Default: "start" in the
    * workspace, "all" otherwise.
    */
   initialTab?: SceneTab | "all";
 }
 
-/** P103: the pages of the scene panel (desktop tabs; on the phone each is a tool that opens a sheet). */
+/** P104: the pages of the scene panel (desktop tabs; on the phone each is a tool that opens a sheet). */
 export type SceneTab = "start" | "template" | "style" | "shot" | "direct" | "world" | "lights" | "scene";
 const SCENE_TABS: { id: SceneTab; label: string; icon: string; title: string }[] = [
   { id: "start", label: "Start", icon: "ok", title: "Get started: three steps to a finished shot" },
@@ -100,7 +100,7 @@ const SCENE_TABS: { id: SceneTab; label: string; icon: string; title: string }[]
   { id: "scene", label: "Settings", icon: "settings", title: "Name, length, background, cameras and shots, animations, export quality" },
 ];
 
-/** P103: a call name in plain words for the event blocks ("moveTo" → "Move", "setMood" → "Mood"). */
+/** P104: a call name in plain words for the event blocks ("moveTo" → "Move", "setMood" → "Mood"). */
 const CALL_WORDS: Record<string, string> = {
   moveTo: "Move", walkTo: "Walk", runTo: "Run", lookAt: "Look", rotation: "Turn", rotateTo: "Turn", turnTo: "Turn", opacity: "Fade", visible: "Show / hide",
   color: "Colour", scale: "Size", scaleTo: "Size", setMood: "Mood", mood: "Mood", say: "Speak", gesture: "Gesture", sit: "Sit", stand: "Stand", play: "Play",
@@ -149,13 +149,13 @@ interface Draft { doc: SceneDoc; index: number; edge: RetimeEdge; at: number; du
  * clock. Dropping a block on another object's track gives the event to that object when it has the same call. The
  * ruler scrubs the playhead (the main player follows). Arrow keys nudge the focused block or handle by a frame.
  *
- * P102: opened from the app it is the scene type's workspace (ui/SceneWorkspace.tsx): the whole window, the program
+ * P103: opened from the app it is the scene type's workspace (ui/SceneWorkspace.tsx): the whole window, the program
  * preview as its stage (Edit view over it), and Back to the timeline asks to save, discard or keep editing.
  */
 export function SceneEditor(props: SceneEditorProps) {
   const { engine, project, placement, blobs, mobile, time, playing, onSeek, onTogglePlay, onClose, onPrime, onPreview, mirror } = props;
   const drafts = props.drafts ?? sceneDrafts();
-  /** P102: open as the clip type's workspace (the whole window, the preview as its stage). */
+  /** P103: open as the clip type's workspace (the whole window, the preview as its stage). */
   const ws = props.preview !== undefined;
   const version = versionOfPlacement(project, placement);
   const blobKey = version?.media.blobKey;
@@ -172,9 +172,9 @@ export function SceneEditor(props: SceneEditorProps) {
   const [dialog, setDialog] = useState<"save" | "discard" | "leave" | { restore: SceneDraft }>();
   /** P80 (phone): the form section open in the bottom sheet. */
   const [part, setPart] = useState<Part>();
-  /** P103 (desktop): the scene panel's page. */
+  /** P104 (desktop): the scene panel's page. */
   const [tab, setTab] = useState<SceneTab | "all">(props.initialTab ?? (ws ? "start" : "all"));
-  /** P103 (workspace): every track, or only the cameras, people and what moves. */
+  /** P104 (workspace): every track, or only the cameras, people and what moves. */
   const [allTracks, setAllTracks] = useState(false);
   /** P81a: the preview mode, the gizmo settings, and the values of a gizmo drag in progress. */
   const [view, setView] = useState<"camera" | "edit">("camera");
@@ -360,7 +360,7 @@ export function SceneEditor(props: SceneEditorProps) {
     finally { setBusy(false); }
   };
   /**
-   * Close (X, Cancel, Esc): asks first when there are unsaved changes. P102 (workspace): Back to the timeline offers to
+   * Close (X, Cancel, Esc): asks first when there are unsaved changes. P103 (workspace): Back to the timeline offers to
    * save them (as a new version, or replacing the current one), to discard them, or to keep editing.
    */
   const requestClose = () => { if (drag.current) return; if (dirty) setDialog(ws ? "leave" : "discard"); else onClose(); };
@@ -398,7 +398,7 @@ export function SceneEditor(props: SceneEditorProps) {
   const versions = asset?.versions ?? [];
   const vIndex = version ? versions.findIndex((x) => x.id === version.id) + 1 : 0;
   const errors = issues.filter((i) => i.level === "error").length;
-  /** P103: a new scene clip's untouched sample: the guided start asks nothing before replacing it. */
+  /** P104: a new scene clip's untouched sample: the guided start asks nothing before replacing it. */
   const isSample = ws && doc ? isSampleScene(doc) : false;
   const header = (
     <header className="v2-sed-head">
@@ -419,7 +419,7 @@ export function SceneEditor(props: SceneEditorProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const ready = !!doc;
   useEffect(() => { if (ready && !rootRef.current?.contains(document.activeElement)) rootRef.current?.focus({ preventScroll: true }); }, [ready]);
-  // P103 (phone workspace): a new scene (the untouched sample) opens with the Get started sheet.
+  // P104 (phone workspace): a new scene (the untouched sample) opens with the Get started sheet.
   const autoStart = useRef(false);
   useEffect(() => { if (!ready || autoStart.current) return; autoStart.current = true; if (ws && mobile && isSample) setPart("start"); }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
   // Scene Phase 6 (#361): the Edit view draws asset refs once their files are loaded (the scene itself never holds them).
@@ -579,7 +579,7 @@ export function SceneEditor(props: SceneEditorProps) {
     || (sel.kind === "light" && t.kind === "light" && sel.index === t.light) || (sel.kind === "look" && t.kind === "look" && sel.id === t.id) || (sel.kind === "cam" && t.camera === sel.id)
     || (ws && sel.kind === "event" && (t.obj ?? t.id) === doc.events?.[sel.index]?.obj);
   /**
-   * P103 (workspace): the scene timeline shows the cameras, the people and whatever moves (plus the selection), people
+   * P104 (workspace): the scene timeline shows the cameras, the people and whatever moves (plus the selection), people
    * right after the cameras; set pieces, still lights and the look are one tap away (+ N more). The Scene row is the
    * Start / Settings pages there.
    */
@@ -693,7 +693,7 @@ export function SceneEditor(props: SceneEditorProps) {
   const addScript = (t: (typeof SCENE_SCRIPT_TEMPLATES)[number]) => { setAdding(false); setPart(undefined); void edit(`add ${t.label.toLowerCase()} script`, (d) => { const r = addSceneScript(d, t.id); return { doc: r.doc, sel: { kind: "object", id: r.id }, note: `Added “${r.id}”, a Script object (${t.label}). Its code and params are under Script.` }; }); };
   const RECIPE_WORDS: Record<string, [string, string]> = { terrain: ["Ground and hills", "Rolling terrain under everything"], forest: ["Forest", "Trees all around"], grass: ["Grass", "A meadow that sways in the wind"], stream: ["Stream", "Running water"], fireflies: ["Fireflies", "Little glowing lights in the air"] };
   const addMenu = ws ? (
-    // P103: the workspace's Add menu in plain words: people and nature first, files and code under Advanced.
+    // P104: the workspace's Add menu in plain words: people and nature first, files and code under Advanced.
     <div className="v2-sed-addmenu" role="menu" aria-label="Add">
       <p className="v2-sed-addhead" role="presentation"><Ic g="person" size={14} /> People</p>
       <button type="button" role="menuitem" data-testid="scene-add-character" onClick={addMannequin}><Ic g="person" size={16} /> <span>Person<small>A ready-to-act character</small></span></button>
@@ -827,7 +827,7 @@ export function SceneEditor(props: SceneEditorProps) {
     </div>
   );
   const viewHost = !mobile && editView && !ws ? props.viewHost?.() : undefined;
-  // P103: with something movable selected in the Shot view, one tap goes to Arrange (direct manipulation in the viewport).
+  // P104: with something movable selected in the Shot view, one tap goes to Arrange (direct manipulation in the viewport).
   const movable = sel.kind === "object" || sel.kind === "camera" || (sel.kind === "light" && !!selLight && lightHasPosition(selLight));
   const stageHint = ws && view === "camera" && movable && <button type="button" className="v2-sed-stagehint" data-testid="scene-stage-hint" onClick={() => setView("edit")}
     title="Switch the preview to Arrange: drag the selection to move, turn or resize it"><Ic g="move3d" size={16} /> Move it in Arrange</button>;
@@ -866,7 +866,7 @@ export function SceneEditor(props: SceneEditorProps) {
     ctxTool("◆", "Add event", () => open("addEvent"), { on: part === "addEvent", title: `Add a change at the playhead (${atNow}s)` }),
   ] : [
     ...(ws ? [
-      // P103: the guided tools first (Start, Place, Style, Film), then building by hand, then the details.
+      // P104: the guided tools first (Start, Place, Style, Film), then building by hand, then the details.
       ctxTool("ok", "Start", () => open("start"), { on: part === "start", title: "Get started: three steps to a finished shot" }),
       ctxTool("＋", "Add", () => open("add"), { on: part === "add", title: "Add people, props, nature or a 3D file" }),
       ctxTool("template", "Place", () => open("template"), { on: part === "template", title: "Start from a ready-made place (village street, forest clearing, tavern …) or save this one as a template" }),
@@ -995,7 +995,7 @@ export const DRAFT_DELAY_MS = 600;
 export type Part = "add" | "world" | "scene" | "camera" | "lights" | "light" | "look" | "props" | "model" | "script" | "addEvent" | "timing" | "args" | "direct" | "template" | "shot" | "start" | "style";
 const PART_LABEL: Record<Part, string> = { add: "Add", start: "Get started", style: "Style", world: "World", scene: "Scene settings", camera: "Camera at 0 s", lights: "Lights", light: "Light", look: "Look", props: "Properties", model: "Animation", script: "Script", addEvent: "Add event", timing: "Timing", args: "Values", direct: "Direct", template: "Choose a place", shot: "Film a shot" };
 
-/** P103: is this the untouched sample scene a new 3D scene clip starts with? (Starting from a place then asks nothing.) */
+/** P104: is this the untouched sample scene a new 3D scene clip starts with? (Starting from a place then asks nothing.) */
 let sampleJson: string | undefined;
 const sampleSeen = new WeakMap<SceneDoc, boolean>();
 export function isSampleScene(d: SceneDoc): boolean {
@@ -1075,7 +1075,7 @@ function newLook(doc: SceneDoc, id: LookId): Record<string, unknown> {
 const fileDataUrl = (f: File) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(r.error); r.readAsDataURL(f); });
 
 function SceneForm({ doc, edit, part, issues, atNow, onPickLight, onPickCamera, onPickLook, onPickCam, onSeek, sample = false, onPart, onPlay, onAdd }: { doc: SceneDoc; edit: Edit; part?: Part; issues: SceneIssue[]; atNow: number; onPickLight: (i: number) => void; onPickCamera: () => void; onPickLook: (id: LookId) => void; onPickCam: (id: string) => void; onSeek: (s: number) => void;
-  /** P103: the doc is the untouched sample; go to a page; play from the start; open Add. */
+  /** P104: the doc is the untouched sample; go to a page; play from the start; open Add. */
   sample?: boolean; onPart?: (p: Part) => void; onPlay?: () => void; onAdd?: () => void }) {
   const libraryHost = useContext(SceneLibraryContext);
   const w = worldOf(doc);
@@ -1152,7 +1152,7 @@ function SceneForm({ doc, edit, part, issues, atNow, onPickLight, onPickCamera, 
 
 
 /**
- * P103: the scene's Start page: three guided steps (a place, a style, a filmed shot) and Watch it, each step ticked
+ * P104: the scene's Start page: three guided steps (a place, a style, a filmed shot) and Watch it, each step ticked
  * once the scene shows it, plus building by hand. Nothing here edits: every button opens the page that does.
  */
 function StartSection({ doc, sample, onPart, onPlay, onAdd }: { doc: SceneDoc; sample: boolean; onPart?: (p: Part) => void; onPlay?: () => void; onAdd?: () => void }) {
@@ -1182,7 +1182,7 @@ function StartSection({ doc, sample, onPart, onPlay, onAdd }: { doc: SceneDoc; s
   </div>;
 }
 
-/** P103: the Style page: the one-word style presets as cards, the time of day, then the detailed look (in SceneForm). */
+/** P104: the Style page: the one-word style presets as cards, the time of day, then the detailed look (in SceneForm). */
 function StyleSection({ doc, edit }: { doc: SceneDoc; edit: Edit }) {
   const w = worldOf(doc);
   const cur = typeof w.style === "string" ? w.style : "";

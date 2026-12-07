@@ -16,7 +16,7 @@ export type ProjectMedia = { id: string; name: string; kind: Kind; thumb?: strin
 const TAB: Record<PickerTab, { label: string; icon: string; kind?: Kind; accept?: string; upload?: string; empty?: string }> = {
   video: { label: "Video", icon: "▭", kind: "video", accept: "video/*", upload: "Videos from this device", empty: "No videos in this project yet." },
   photo: { label: "Photo", icon: "image", kind: "image", accept: "image/*", upload: "Photos from this device", empty: "No photos in this project yet." },
-  /** P103: 3D scenes have their own tab (they are not code): New 3D scene and the project's scenes. */
+  /** P104: 3D scenes have their own tab (they are not code): New 3D scene and the project's scenes. */
   scene: { label: "3D", icon: "scene", kind: "scene", empty: "No 3D scenes in this project yet." },
   code: { label: "Code", icon: "</>", kind: "html", accept: HTML_IMPORT_ACCEPT, upload: ".html or .dionysus-html.zip", empty: "No code clips yet. Create one, or upload an .html clip." },
   stickers: { label: "Sticker", icon: "sticker" },
@@ -101,7 +101,7 @@ export function MediaPicker({ title, onAdd, onClose, media = [], only, initialTa
     setPicked((s) => { const n = new Set(s); fs.forEach((f, i) => n.add(key(f, base + i))); return n; });
   };
   const newFiles = kind ? files.map((f, i) => ({ f, i })).filter(({ f }) => (fileKind(f) ?? (kind === "html" ? "html" : undefined)) === kind) : [];
-  // P103: the project's 3D scenes are on the 3D tab (P75 listed them under Code).
+  // P104: the project's 3D scenes are on the 3D tab (P75 listed them under Code).
   const mine = kind ? recent.filter((m) => m.kind === kind) : [];
   const tile = (m: ProjectMedia) => { const k = `a:${m.id}`; return (
     <div key={k} className="v2-pick-cell">

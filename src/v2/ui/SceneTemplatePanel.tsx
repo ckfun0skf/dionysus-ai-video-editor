@@ -20,7 +20,7 @@ type Edit = (label: string, fn: (d: SceneDoc) => { doc: SceneDoc; note?: string 
 const dataUrlBlob = (u: string) => { const mime = /^data:([^;,]*)/.exec(u)?.[1] || "application/octet-stream"; const bin = atob(u.slice(u.indexOf(",") + 1)); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return new Blob([b], { type: mime }); };
 const LABEL: Record<string, string> = { "": "—" };
 
-export function SceneTemplateSection({ doc, edit, host, all, sample = false }: { doc: SceneDoc; edit: Edit; host?: SceneLibraryHost; all: boolean; /** P103: the untouched sample scene: replaced without asking. */ sample?: boolean }) {
+export function SceneTemplateSection({ doc, edit, host, all, sample = false }: { doc: SceneDoc; edit: Edit; host?: SceneLibraryHost; all: boolean; /** P104: the untouched sample scene: replaced without asking. */ sample?: boolean }) {
   const lib = host?.project.sceneLibrary;
   const list = useMemo(() => sceneTemplateList(lib), [lib]);
   const [tpl, setTpl] = useState(list[0].id);

@@ -1,4 +1,4 @@
-# 3D scene editor — UX review (P103)
+# 3D scene editor — UX review (P104)
 
 **Goal.** The scene editor should be powerful and easy for anyone, including people who have never used a video
 editor, on desktop and phone.
@@ -13,15 +13,15 @@ editor, on desktop and phone.
 6. preview it;
 7. go back to the timeline.
 
-The "before" build is `main` at the start of the review, without the P102 workspace hook, which is in review in #372. Screenshots were rendered in headless Chrome with real WebGL.
+The "before" build is `main` at the start of the review, without the P103 workspace hook, which is in review in #372. Screenshots were rendered in headless Chrome with real WebGL.
 
 | | Desktop (1440) | Phone (375) |
 |---|---|---|
-| Before | ![](p103-before-desktop-editor.png) | ![](p103-before-phone-editor.png) |
-| After: Start | ![](p103-after-desktop-start.png) | ![](p103-after-phone-start.png) |
-| After: place + style | ![](p103-after-desktop-style.png) | ![](p103-after-phone-style.png) |
-| After: shot filmed / scene | ![](p103-after-desktop-film.png) | ![](p103-after-phone-scene.png) |
-| After: Arrange (move in the viewport) | ![](p103-after-desktop-arrange.png) | |
+| Before | ![](p104-before-desktop-editor.png) | ![](p104-before-phone-editor.png) |
+| After: Start | ![](p104-after-desktop-start.png) | ![](p104-after-phone-start.png) |
+| After: place + style | ![](p104-after-desktop-style.png) | ![](p104-after-phone-style.png) |
+| After: shot filmed / scene | ![](p104-after-desktop-film.png) | ![](p104-after-phone-scene.png) |
+| After: Arrange (move in the viewport) | ![](p104-after-desktop-arrange.png) | |
 
 ## Findings
 
@@ -29,7 +29,7 @@ The "before" build is `main` at the start of the review, without the P102 worksp
 |---|---|---|---|
 | 1 | Create | A 3D scene was made from the asset browser's **Code** tab ("Code clips → 3D scene", described as "objects, camera and timed events as JSON"). Someone who has never coded would not look there. | hidden, jargon |
 | 2 | Create | A new scene was added to the timeline, but the editor did not open. You had to select the clip, find the inspector's Scene tab and press Edit scene. | too many steps |
-| 3 | Desktop | The editor took the bottom half of the window. The asset browser (with Code), the inspector (Basic / Chroma key tabs and a second Edit scene button), the app header and the timeline toolbar stayed around a small preview. *Fixed by P102.* | clutter |
+| 3 | Desktop | The editor took the bottom half of the window. The asset browser (with Code), the inspector (Basic / Chroma key tabs and a second Edit scene button), the app header and the timeline toolbar stayed around a small preview. *Fixed by P103.* | clutter |
 | 4 | Desktop | With the scene selected, the side panel was one column **5,800 px tall (about 12 screens), with 247 buttons and 30 fields**. Name, length, background, shadow filter, environment map, export supersampling, animation library, cameras and shots, world, direct, template, film a shot, lights and camera were all in one list. The guided flows (Template, Film a shot) came 7th and 8th. | clutter, hidden features |
 | 5 | Desktop / phone | There was no starting point. A new scene opened on the demo (floor, ball, cube, sign) with no hint of what to do next. | missing empty state |
 | 6 | Phone | The scene tools were Add object, Scene, Camera, Lights, World, then **Direct, Template and Film offscreen**. The three guided flows came last. | hidden features |
@@ -39,10 +39,10 @@ The "before" build is `main` at the start of the review, without the P102 worksp
 | 10 | Both | After choosing a place (village street), the scene timeline had **30 tracks**: houses, trees, a bench, lamps, terrain, grass, three lights, post, fog and sky. The two characters were the 22nd and 23rd rows. | clutter |
 | 11 | Both | The Add menu mixed shapes, "GLB model…", "VRM / humanoid GLB…" and "Script (three.js code)", with file formats and code shown before people and nature. | jargon |
 | 12 | Both | Direct manipulation was hidden: the preview opens in the Camera view, and moving things needs the "Edit view" toggle, which nothing pointed to. | hidden |
-| 13 | Both | Back or Close with unsaved work only offered **Discard**. Saving meant cancelling, pressing Save and answering a second dialog. *Fixed by P102.* | too many steps |
+| 13 | Both | Back or Close with unsaved work only offered **Discard**. Saving meant cancelling, pressing Save and answering a second dialog. *Fixed by P103.* | too many steps |
 | 14 | Phone | Opening the editor for a new scene placed after another clip showed the playhead **outside** the scene ("-5.00s"), so the preview showed nothing of it. | bug |
 | 15 | Desktop | The shot strip above the scene tracks drew white bars with white (invisible) camera names. The Place / Film text boxes used the browser's default monospace font and white background. | visual bugs |
-| 16 | Both (P102 workspace) | The workspace preview stayed black, because the player was pointed at the canvas before the lazily loaded editor mounted it. *Found here, fixed in #372.* | bug |
+| 16 | Both (P103 workspace) | The workspace preview stayed black, because the player was pointed at the canvas before the lazily loaded editor mounted it. *Found here, fixed in #372.* | bug |
 
 Touch targets were already fine: no button in the phone editor measured under 40 px.
 
@@ -79,7 +79,7 @@ Touch targets were already fine: no button in the phone editor measured under 40
 - **Shot / Arrange** (finding 12). The preview toggle reads *Shot* and *Arrange*. With something movable selected in
   the Shot view, a **Move it in Arrange** button appears on the stage.
 - **Back with unsaved work** (finding 13). Back asks: *Save as new version*, *Replace current*, *Discard changes* or
-  *Keep editing*. This came with P102.
+  *Keep editing*. This came with P103.
 - **Bug fixes** (findings 14–16). Opening the editor moves the playhead into the clip, and the workspace binds the
   player to its canvas whenever the canvas mounts (both host fixes landed in #372). The shot strip and the text boxes
   are styled like the rest.
@@ -97,4 +97,4 @@ Touch targets were already fine: no button in the phone editor measured under 40
 - **No phone back gesture.** The browser history is not used, so the phone back gesture leaves the app instead of the
   editor.
 
-Tests: `src/v2/ui/sceneWorkspaceUx.test.tsx` and `src/v2/ui/clipWorkspace.test.tsx` (P103 new 3D scene).
+Tests: `src/v2/ui/sceneWorkspaceUx.test.tsx` and `src/v2/ui/clipWorkspace.test.tsx` (P104 new 3D scene).

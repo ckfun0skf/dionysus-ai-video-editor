@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * P103: the scene editor's UX as the scene type's workspace (P102). Guided start (Start page: choose a place, pick a
+ * P104: the scene editor's UX as the scene type's workspace (P103). Guided start (Start page: choose a place, pick a
  * style, film a shot, watch it), one page at a time on desktop (tabs) and the same pages as phone tools, Style cards
  * and time of day, plain words on the event blocks, the Add menu by what people want (people, nature, shapes, then
  * files and code under Advanced), the scene timeline showing only what moves, and a one-tap way from the Shot view to
@@ -49,7 +49,7 @@ async function openWs(opts: { mobile?: boolean; doc?: SceneDoc; initialTab?: Sce
   return { e, el, q, button, click, work, tracks, tools, seeks, plays: () => plays, done };
 }
 
-describe("P103 scene workspace: guided start and pages", () => {
+describe("P104 scene workspace: guided start and pages", () => {
   it("desktop opens on Start: four steps, one page at a time, nothing of the long form until asked", async () => {
     const t = await openWs();
     expect(t.q('[data-testid="scene-editor"]')!.className).toMatch(/is-workspace/);
@@ -134,7 +134,7 @@ describe("P103 scene workspace: guided start and pages", () => {
   });
 });
 
-describe("P103 scene workspace: plain words and direct manipulation", () => {
+describe("P104 scene workspace: plain words and direct manipulation", () => {
   it("event blocks say what happens in plain words (the call stays in the tooltip and the accessible name)", async () => {
     const t = await openWs();
     expect([...t.el.querySelectorAll(".v2-sed-block")].map((b) => b.textContent)).toEqual(["Move", "Move", "Mood", "Turn", "Fade", "Show / hide"]);
@@ -172,7 +172,7 @@ describe("P103 scene workspace: plain words and direct manipulation", () => {
   });
 });
 
-describe("P103 scene workspace: phone", () => {
+describe("P104 scene workspace: phone", () => {
   it("a new scene opens with Get started; the guided tools come first and every old tool stays", async () => {
     const t = await openWs({ mobile: true });
     expect(t.q(".v2-sed-sheet")!.getAttribute("aria-label") ?? t.q(".v2-sed-sheet")!.textContent).toMatch(/Get started/);

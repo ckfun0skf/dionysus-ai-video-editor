@@ -27,15 +27,15 @@ export type WaveKind = "audio" | "video";
 export type InspectorTabId = "basic" | "speed" | "audio" | "chroma" | "transition" | "text" | "effect" | "params" | "colour" | "unknown" | "scene" | "plugin";
 export type InspectorTabRef = InspectorTabId | { id: InspectorTabId; label: string };
 /** Buttons in the desktop inspector header (P70); `edit-all` only for a clip on a styled text layer. `workspace` opens
- * the type's own editor (P102; only for a type that declares `workspace`). */
+ * the type's own editor (P103; only for a type that declares `workspace`). */
 export type InspectorActionId = "edit-all" | "caption-style" | "subtitles" | "edit-code" | "workspace";
 /** Primary tools on the mobile clip toolbar (P70); a nested list is "the first of these that applies". `workspace`
- * opens the type's own editor (P102). */
+ * opens the type's own editor (P103). */
 export type ToolId = "adjust" | "audio" | "speed" | "link" | "to-main" | "colour" | "fx" | "style" | "anim" | "subs" | "params" | "code" | "edit-audio" | "scene" | "plugin" | "plugin-params" | "workspace";
 export type ToolRef = ToolId | ToolId[];
 
 /**
- * P102: what the host hands a clip type's own editor (its workspace). The workspace owns the whole window while it is
+ * P103: what the host hands a clip type's own editor (its workspace). The workspace owns the whole window while it is
  * open: the host draws none of its own chrome (header, asset browser, inspector, timeline, Code panels), only the
  * program preview the workspace places with `preview`.
  *
@@ -69,7 +69,7 @@ export interface ClipWorkspaceProps {
   toast(message: string): void;
 }
 
-/** P102: a clip type's own full editor (opt-in). Types without one keep the inspector, sheets and timeline as before. */
+/** P103: a clip type's own full editor (opt-in). Types without one keep the inspector, sheets and timeline as before. */
 export interface ClipWorkspace {
   /** Short action label: on the context menu, the inspector header button and the phone clip toolbar ("Edit scene"). */
   label: string;
@@ -136,7 +136,7 @@ export interface ClipTypeUi {
   /** Fades and keyframes live in the Audio tab (the type has no Basic tab). */
   transformInAudioTab?: boolean;
   /**
-   * P102: the type's own full editor. When set, opening the clip (double-click on the timeline, the context menu, the
+   * P103: the type's own full editor. When set, opening the clip (double-click on the timeline, the context menu, the
    * inspector header button or the `workspace` phone tool) shows this editor ALONE in place of the whole video editor,
    * with a way back to the timeline. Omitted: the clip is edited in the inspector, sheets and timeline as before.
    */
@@ -325,7 +325,7 @@ export const clipUi = (p: Placement): ResolvedClipTypeUi => {
   const id = variantOf(p);
   return CLIP_TYPE_UIS.get(id) ?? (isKnownClipType(id) ? DEFAULT_CLIP_UI : UNKNOWN_CLIP_UI);
 };
-/** P102: the clip's own full editor, if its type declares one (placeholders, plugins and unknown types never do). */
+/** P103: the clip's own full editor, if its type declares one (placeholders, plugins and unknown types never do). */
 export const clipWorkspace = (p: Placement): ClipWorkspace | undefined => clipUi(p).workspace;
 /** The UI for an asset kind (thumbnails and previews of the Media panel and timeline). */
 export const assetUi = (kind: MediaKind | string): ResolvedClipTypeUi => CLIP_TYPE_UIS.get(kind) ?? DEFAULT_CLIP_UI;

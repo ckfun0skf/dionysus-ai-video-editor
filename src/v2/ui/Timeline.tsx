@@ -20,7 +20,7 @@ interface Props {
   onEditLayer?: (trackId: string) => void;
   /** P60: open Caption style for a text/subtitle track. */
   onEditCaption?: (trackId: string) => void;
-  /** P102: double-click on a clip whose type has its own editor (`ClipTypeUi.workspace`) opens it. */
+  /** P103: double-click on a clip whose type has its own editor (`ClipTypeUi.workspace`) opens it. */
   onOpenClip?: (placementId: string) => void;
   /** Mobile: the expanded group (lifted so the bottom toolbar's ‹ can collapse it). */
   expanded?: ops.TrackGroup;

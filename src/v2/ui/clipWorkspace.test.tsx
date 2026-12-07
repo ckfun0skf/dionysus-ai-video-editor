@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * P102: a clip type's own editor (`ClipTypeUi.workspace`). The contract (validation, which types declare one), the host
+ * P103: a clip type's own editor (`ClipTypeUi.workspace`). The contract (validation, which types declare one), the host
  * (V2App: the workspace replaces every piece of the video editor's chrome, the Code panels included, and Back returns
  * to the timeline), the entry points (double-click, context menu, inspector header, phone toolbar) and the safety
  * rules (the app's own shortcuts are off while it is open; a failing editor module shows a Back button and leaves the
@@ -59,7 +59,7 @@ async function sceneApp(width = 1280) {
   return { el, q, button, click, select, openByDoubleClick, editor };
 }
 
-describe("P102 clip type workspace: the contract", () => {
+describe("P103 clip type workspace: the contract", () => {
   it("validates a declared workspace and only the scene type declares one", () => {
     expect(checkClipTypeUi({ id: "scene", workspace: { label: "Edit scene", load: () => Promise.resolve({ default: () => null }) } }, "scene")).toEqual([]);
     expect(checkClipTypeUi({ id: "scene", workspace: { label: "", load: "x" } }, "scene")).toEqual(["workspace.label must be a non-empty string", 'workspace.load must be a function returning import("…")']);
@@ -89,7 +89,7 @@ describe("P102 clip type workspace: the contract", () => {
   });
 });
 
-describe("P102 clip type workspace: the host", () => {
+describe("P103 clip type workspace: the host", () => {
   it("desktop: double-click opens the scene editor ALONE (no header, assets, Code, inspector or timeline); Back returns to the timeline", async () => {
     const t = await sceneApp();
     expect(t.q(".v2-dtimeline")).toBeTruthy();
@@ -143,7 +143,7 @@ describe("P102 clip type workspace: the host", () => {
   });
 });
 
-describe("P102 scene workspace: Back with unsaved changes", () => {
+describe("P103 scene workspace: Back with unsaved changes", () => {
   it("asks to save (new version or replace), discard or keep editing; saving goes back with a toast", async () => {
     const t = await sceneApp();
     await t.openByDoubleClick();
@@ -165,7 +165,7 @@ describe("P102 scene workspace: Back with unsaved changes", () => {
   });
 });
 
-describe("P103 new 3D scene", () => {
+describe("P104 new 3D scene", () => {
   it("3D scenes have their own tab (not Code); New 3D scene opens the scene editor on its Start page", async () => {
     const t = await sceneApp();
     const tab = (name: string) => [...t.el.querySelectorAll<HTMLButtonElement>('.v2-abtabs [role="tab"]')].find((b) => b.textContent === name);

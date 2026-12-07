@@ -2,7 +2,7 @@ import type { ClipWorkspaceProps } from "./clipTypeUi";
 import { SceneEditor } from "./SceneEditor";
 
 /**
- * P102: the 3D scene clip's own workspace (`clipTypes/scene/ui.tsx` → `workspace.load`). The scene editor fills the
+ * P103: the 3D scene clip's own workspace (`clipTypes/scene/ui.tsx` → `workspace.load`). The scene editor fills the
  * window with the program preview as its stage; nothing of the video editor's chrome shows while it is open.
  */
 export default function SceneWorkspace({ engine, project, placement, blobs, player, mobile, time, playing, onSeek, onTogglePlay, onClose, preview, previewHost, toast }: ClipWorkspaceProps) {

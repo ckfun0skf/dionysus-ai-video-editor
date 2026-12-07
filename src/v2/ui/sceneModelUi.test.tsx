@@ -71,7 +71,7 @@ describe("P75 scene models in the UI", () => {
     const el = document.createElement("div"); document.body.appendChild(el);
     const root = createRoot(el);
     let added: unknown;
-    // P103: 3D scenes have their own tab (New 3D scene and the project's scenes); the Code tab no longer lists them.
+    // P104: 3D scenes have their own tab (New 3D scene and the project's scenes); the Code tab no longer lists them.
     await act(async () => { root.render(<MediaPicker title="Add media" media={media} initialTab="code" onAdd={() => undefined} onCreateScene={() => undefined} onClose={() => undefined} loadMedia={async () => undefined} />); });
     expect(el.querySelector(".v2-pick-tile.kind-scene")).toBeNull();
     expect([...el.querySelectorAll('[role="tab"]')].map((b) => b.textContent)).toEqual(["Video", "Photo", "3D", "Code", "Sticker"]);
@@ -93,7 +93,7 @@ describe("P75 scene models in the UI", () => {
     expect(clips(e.getState().project).map((c) => c.volume)).toEqual([undefined, undefined]);
   });
 
-  it("existing types keep volume 1 when added; the phone toolbar starts with the scene editor (P102: its workspace)", () => {
+  it("existing types keep volume 1 when added; the phone toolbar starts with the scene editor (P103: its workspace)", () => {
     for (const kind of ["video", "image", "audio", "html"] as const) {
       const a = { id: `a-${kind}`, kind, name: kind, versions: [{ id: "v", createdAt: "", media: { blobKey: "k", mime: "x" }, provenance: { source: "import" as const, inputs: [] } }] };
       expect(placementForAsset(a, a.versions[0], 0).volume).toBe(1);

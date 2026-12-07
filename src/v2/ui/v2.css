@@ -2128,7 +2128,7 @@ select.v2-tp-field { -webkit-appearance: none; appearance: none; padding-right: 
 .v2-track-title:hover { border-color: transparent; }
 
 
-/* P102: a clip type's own editor (workspace) fills the window; the host keeps only the program preview for it. */
+/* P103: a clip type's own editor (workspace) fills the window; the host keeps only the program preview for it. */
 .v2-app.is-workspace > .v2-scene-editor, .v2-app.is-workspace > .v2-workspace-shell { flex: 1; min-height: 0; }
 .v2-workspace-shell { display: flex; flex-direction: column; background: var(--panel); }
 .v2-workspace-head { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 8px; border-bottom: 1px solid var(--line); }
@@ -2144,7 +2144,7 @@ select.v2-tp-field { -webkit-appearance: none; appearance: none; padding-right: 
 .v2-scene-editor.is-workspace .v2-sed-body.is-tracks > .v2-sed-tracks { height: 100%; }
 .v2-scene-editor.is-workspace.is-phone > .v2-sed-stage { flex: none; height: 32dvh; }
 
-/* P103: the scene panel's pages (desktop tabs), the Start steps and the Style cards. */
+/* P104: the scene panel's pages (desktop tabs), the Start steps and the Style cards. */
 .v2-sed-panel.has-tabs { padding-top: 0; }
 .v2-sed-tabs { position: sticky; top: 0; z-index: 2; display: flex; gap: 2px; margin: 0 -12px 8px; padding: 6px 8px; overflow-x: auto; background: var(--panel); border-bottom: 1px solid var(--line); scrollbar-width: none; }
 .v2-app .v2-sed-tabs button { flex: 1 0 auto; display: inline-flex; flex-direction: column; align-items: center; gap: 2px; min-width: 40px; min-height: 48px; padding: 4px 3px; border: none; border-radius: 8px; background: none; color: var(--muted); font-size: 11px; }
@@ -2177,7 +2177,7 @@ select.v2-tp-field { -webkit-appearance: none; appearance: none; padding-right: 
 .v2-scene-editor.is-workspace .v2-sed-addmenu { max-height: 62vh; overflow: auto; }
 .v2-scene-editor.is-workspace.is-desk .v2-sed-addmenu { top: auto; bottom: calc(100% + 4px); min-width: 260px; }
 .v2-app .v2-sed-stagehint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 7; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border: 1px solid #ffffff30; border-radius: 22px; background: #000000b0; color: #fff; font-size: 13px; }
-/* P103: text boxes in the Place / Film pages look like the other fields; the shot strip shows its camera names. */
+/* P104: text boxes in the Place / Film pages look like the other fields; the shot strip shows its camera names. */
 .v2-sed-field textarea { width: 100%; box-sizing: border-box; min-height: 64px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: #0000002a; color: var(--text); font: 14px/1.4 system-ui; resize: vertical; }
 .v2-app .v2-sed-shot { border: 1px solid #5ad1c866; background: #5ad1c822; color: var(--text); padding: 0 4px; text-align: left; display: inline-flex; align-items: center; gap: 3px; }
 .v2-sed-shotstrip .v2-sed-corner { overflow: hidden; padding-left: 8px; color: var(--muted); }
