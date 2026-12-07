@@ -164,3 +164,20 @@ describe("P102 scene workspace: Back with unsaved changes", () => {
     expect(t.q(".v2-toast")!.textContent).toMatch(/Scene saved as v2/);
   });
 });
+
+describe("P103 new 3D scene", () => {
+  it("3D scenes have their own tab (not Code); New 3D scene opens the scene editor on its Start page", async () => {
+    const t = await sceneApp();
+    const tab = (name: string) => [...t.el.querySelectorAll<HTMLButtonElement>('.v2-abtabs [role="tab"]')].find((b) => b.textContent === name);
+    expect([...t.el.querySelectorAll('.v2-abtabs [role="tab"]')].map((b) => b.textContent)).toContain("3D");
+    await t.click(tab("Code"));
+    expect(t.button(/^3D scene$/)).toBeUndefined();
+    await t.click(tab("3D"));
+    expect(t.q('.v2-abbody[aria-label="3D"] .v2-tile')).toBeTruthy(); // the project's scene
+    await t.click(t.q('[data-testid="new-scene"]'));
+    expect(await t.editor()).toBeTruthy();
+    expect(t.q(".v2-app")!.className).toMatch(/is-workspace/);
+    for (let i = 0; i < 40 && !t.q('[data-testid="scene-start"]'); i++) await settle(25);
+    expect(t.q('[data-testid="scene-start"]')).toBeTruthy();
+  });
+});

@@ -2170,10 +2170,14 @@ select.v2-tp-field { -webkit-appearance: none; appearance: none; padding-right: 
 .v2-sed-card.style-diorama .v2-sed-swatch { background: linear-gradient(180deg, #b9d9f2 0 35%, #7fbf6a 35% 70%, #a07850 70%); filter: saturate(1.2); }
 .v2-sed-chiprow { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
 .v2-sed-more { position: sticky; left: 0; z-index: 2; display: flex; padding: 6px 8px; background: var(--panel); }
-.v2-app .v2-scene-editor .v2-sed-more button.v2-btn { min-height: 36px; font-size: 12px; color: var(--muted); }
+.v2-app .v2-scene-editor .v2-sed-more button.v2-btn { min-height: 44px; font-size: 12px; color: var(--muted); }
 .v2-app .v2-sed-tabs { gap: 0; }
 .v2-sed-addmenu button > span { display: grid; gap: 1px; }
 .v2-sed-addmenu button small { color: var(--muted); font-size: 11px; }
 .v2-scene-editor.is-workspace .v2-sed-addmenu { max-height: 62vh; overflow: auto; }
 .v2-scene-editor.is-workspace.is-desk .v2-sed-addmenu { top: auto; bottom: calc(100% + 4px); min-width: 260px; }
-.v2-app .v2-sed-stagehint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 7; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border: 1px solid #ffffff30; border-radius: 20px; background: #000000b0; color: #fff; font-size: 13px; }
+.v2-app .v2-sed-stagehint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 7; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border: 1px solid #ffffff30; border-radius: 22px; background: #000000b0; color: #fff; font-size: 13px; }
+/* P103: text boxes in the Place / Film pages look like the other fields; the shot strip shows its camera names. */
+.v2-sed-field textarea { width: 100%; box-sizing: border-box; min-height: 64px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: #0000002a; color: var(--text); font: 14px/1.4 system-ui; resize: vertical; }
+.v2-app .v2-sed-shot { border: 1px solid #5ad1c866; background: #5ad1c822; color: var(--text); padding: 0 4px; text-align: left; display: inline-flex; align-items: center; gap: 3px; }
+.v2-sed-shotstrip .v2-sed-corner { overflow: hidden; padding-left: 8px; color: var(--muted); }
