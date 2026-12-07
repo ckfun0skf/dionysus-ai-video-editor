@@ -24,7 +24,8 @@ export const AUDIO_CLIP_REFERENCE = `\`\`\`text
   "tracks": [ {
     "id": string, "name"?: string,
     "instrument": ${[...SYNTHS, "sampler", "drums", "noise", "sfx"].map((x) => `"${x}"`).join(" | ")},
-    "sampler"?: ${SAMPLER_PACKS.map((x) => `"${x.id}"`).join(" | ")},   // instrument "sampler" only: a recorded instrument
+    "sampler"?: ${SAMPLER_PACKS.map((x) => `"${x.id}"`).join(" | ")} | "asset:<id>",   // instrument "sampler" only: a recorded instrument (built-in, or a pack imported into the project)
+    "samplerFallback"?: ${SAMPLER_PACKS.map((x) => `"${x.id}"`).join(" | ")},   // with "asset:<id>": the built-in pack that plays where the project doesn't have that pack
     "sfx"?: ${SFX.map((x) => `"${x}"`).join(" | ")},   // instrument "sfx" only
     "notes"?: [ { "step": integer ≥ 0, "pitch": "C4" | MIDI 0–127, "len"?: steps (default 1), "vel"?: 0–1 } ],   // synths, sampler and drums
     "events"?: [ { "t": seconds, "dur": seconds, "vel"?: 0–1 } ],    // noise and sfx
@@ -38,6 +39,7 @@ export const AUDIO_CLIP_REFERENCE = `\`\`\`text
 - Synths (${SYNTHS.join(", ")}): play "notes" on the step grid. A step lasts 60 / tempo / stepsPerBeat seconds. Params: ${params(SYNTH_PARAMS)}.
 - sampler: recorded orchestral instruments (VSCO-2-CE, CC0) playing "notes" like a synth; use them for film scores and anything that should sound real. "vel" picks the dynamic layer and loudness. Params: ${params(SAMPLER_PARAMS)}. Instruments:
 ${SAMPLER_PACKS.map((p) => `  - "${p.id}" (${noteName(p.range[0])}–${noteName(p.range[1])}, ${p.kind === "sustain" ? "sustains while held" : "rings and decays"}): ${p.description}`).join("\n")}
+  - "asset:<id>": a pack the user imported into the project (their own recordings; list_sampler_packs lists them). Use it only when the user names one, and give "samplerFallback" (the pack's built-in fallback): a project without the pack plays that instead.
 - drums: "notes" whose "pitch" is a drum name: ${DRUMS.join(", ")} ("len" is ignored).
 - noise: "events" of filtered noise. Params: ${params(NOISE_PARAMS)}.
 ${SFX.map((s) => `- sfx "${s}": "events". Params: ${params(SFX_PARAMS[s])}.`).join("\n")}
