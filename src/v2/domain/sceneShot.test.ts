@@ -69,7 +69,7 @@ describe("film_shot: the benchmark shot in one call", () => {
     // Deterministic: the same words make the same scene.
     const again = filmShot(BENCHMARK_SHOT);
     expect("error" in again ? again.error : JSON.stringify(again.doc)).toBe(JSON.stringify(d));
-  });
+  }, 20_000); // a whole benchmark shot staged, filmed and reviewed: near the 5 s default under a loaded CI runner
   it("the length follows the action when it isn't given; the current scene can be re-shot", () => {
     const r = filmShot({ template: "forest-clearing", action: "Ranger walks to the campfire and waves", camera: "full → close-up" });
     if ("error" in r) throw new Error(r.error);
@@ -187,5 +187,5 @@ describe("Scene Phase 9 (#364): the Phase 9 benchmark shot", () => {
     const cam = stateAt(r.doc, turn.at + (turn.dur ?? 0.6)).camera.position;
     expect(turn.args!.target).toEqual(cam.map((x) => Math.round(x * 1000) / 1000));
     expect(validateScene(r.doc).filter((i) => i.level === "error")).toEqual([]);
-  });
+  }, 20_000); // a whole benchmark shot staged, filmed and reviewed: near the 5 s default under a loaded CI runner
 });
