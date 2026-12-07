@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import {
-  AUDIO_TEMPLATES, DRUMS, INSTRUMENTS, REVERB_TYPES, SAMPLER_PACKS, SFX, clipDuration, gridSteps, isFineGrid, midiOf, newAudioClip, noteName, paramSpecs, paramValue, parseAudioClip, samplerPack, stepSec, stepTime, stringifyAudioClip,
-  type AudioClip, type ClipIssue, type ClipNote, type ClipTrack, type Instrument, type ReverbType, type SamplerId, type SfxId,
+  AUDIO_TEMPLATES, DRUMS, INSTRUMENTS, REVERB_TYPES, SAMPLER_PACKS, SFX, clipDuration, gridSteps, isFineGrid, midiOf, newAudioClip, noteName, packSummary, paramSpecs, paramValue, parseAudioClip, resolveSamplerRef, samplerPack, samplerRefIssues, stepSec, stepTime, stringifyAudioClip, userPackId, userPackRef,
+  type AudioClip, type ClipIssue, type ClipNote, type ClipTrack, type Instrument, type ProjectSamplerPack, type ReverbType, type SamplerPackStore, type SamplerRef, type SfxId,
 } from "../domain";
 import { bufferToWav, CLIP_SAMPLE_RATE, clipSamplesReady, renderAudioClip } from "../render";
 import { AUDIO_IMPORT_ACCEPT, importAudioFile } from "./audioImport";
 import { Confirm } from "./CodeEditor";
 import { ClipIssues } from "./HtmlImport";
+import { PackImportButton, type SamplerPackHost } from "./SamplerPacks";
 import { Ic as Icon } from "./Icon";
 import { saveFile } from "./saveFile";
 import { Sheet } from "./Sheet";
@@ -29,8 +30,14 @@ const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart
 export const AUDIO_JSON_ACCEPT = ".json,application/json";
 const fileBase = (name: string) => (name.trim() || "audio").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "audio";
 export const toHtmlIssues = (issues: ClipIssue[]) => issues.map((i) => ({ level: i.level, message: i.message, code: i.path || "clip" }));
-const trackLabel = (t: ClipTrack) => t.name || (t.instrument === "sfx" ? SFX_LABEL[t.sfx ?? "whoosh"] : t.instrument === "sampler" ? samplerPack(t.sampler)?.name ?? "Recorded" : INST_LABEL[t.instrument]);
-const octaveFor = (t: ClipTrack) => (t.instrument === "sampler" ? samplerPack(t.sampler)?.octave : DEFAULT_OCTAVE[t.instrument]) ?? 4;
+/** #347: the project's sampler packs (and their import) inside the editor; empty outside a project (tests, previews). */
+const PackCtx = createContext<{ store?: SamplerPackStore; host?: SamplerPackHost }>({});
+const packOf = (t: ClipTrack, store?: SamplerPackStore) => resolveSamplerRef(t.sampler, store, t.samplerFallback);
+const trackLabel = (t: ClipTrack, store?: SamplerPackStore) => t.name || (t.instrument === "sfx" ? SFX_LABEL[t.sfx ?? "whoosh"] : t.instrument === "sampler" ? packOf(t, store).name : INST_LABEL[t.instrument]);
+const octaveFor = (t: ClipTrack, store?: SamplerPackStore) => (t.instrument === "sampler" ? packOf(t, store).octave : DEFAULT_OCTAVE[t.instrument]) ?? 4;
+/** A track's "sampler" (and fallback) for a pack: a built-in id, or a project pack's ref with its built-in fallback. */
+const samplerFields = (p: { id: string } | ProjectSamplerPack): Pick<ClipTrack, "sampler" | "samplerFallback"> =>
+  "manifest" in p ? { sampler: userPackRef(p.id), samplerFallback: p.fallback } : { sampler: p.id as SamplerRef, samplerFallback: undefined };
 
 /** Undo history for the clip; `key` coalesces a burst of edits (a slider drag) into one step. */
 function useHistory(start: AudioClip) {
@@ -48,15 +55,15 @@ function useHistory(start: AudioClip) {
 }
 
 /** A new track of an instrument with a short starter pattern. */
-export function newTrack(inst: Instrument, ids: string[], sfx: SfxId = "whoosh", sampler: SamplerId = "piano"): ClipTrack {
+export function newTrack(inst: Instrument, ids: string[], sfx: SfxId = "whoosh", sampler: SamplerRef = "piano", samplerFallback?: ClipTrack["samplerFallback"]): ClipTrack {
   let n = 1;
-  const base = inst === "sfx" ? sfx : inst === "sampler" ? sampler : inst;
+  const base = inst === "sfx" ? sfx : inst === "sampler" ? userPackId(sampler) ?? sampler : inst;
   while (ids.includes(`${base}${n}`)) n++;
   const id = `${base}${n}`;
   if (inst === "sfx") return { id, instrument: "sfx", sfx, volume: 0.8, events: [{ t: 0, dur: sfx === "impact" ? 1.5 : sfx === "beep" ? 0.4 : 1.2 }] };
   if (inst === "noise") return { id, instrument: "noise", volume: 0.4, events: [{ t: 0, dur: 2 }] };
   if (inst === "drums") return { id, instrument: "drums", volume: 0.8, notes: [{ step: 0, pitch: "kick" }, { step: 4, pitch: "snare" }, { step: 8, pitch: "kick" }, { step: 12, pitch: "snare" }] };
-  if (inst === "sampler") return { id, instrument: "sampler", sampler, volume: 0.7, notes: [] };
+  if (inst === "sampler") return { id, instrument: "sampler", sampler, ...(samplerFallback && userPackId(sampler) ? { samplerFallback } : {}), volume: 0.7, notes: [] };
   return { id, instrument: inst, volume: 0.7, notes: [] };
 }
 
@@ -189,6 +196,7 @@ function PreviewPanel({ clip, undo, redo, canUndo, canRedo }: { clip: AudioClip;
 function PianoRoll({ clip, track }: { clip: AudioClip; track: ClipTrack }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const notes = track.notes ?? [];
+  const { store } = useContext(PackCtx);
   const total = clipDuration(clip);
   useEffect(() => {
     const c = ref.current, g = c?.getContext?.("2d");
@@ -207,7 +215,7 @@ function PianoRoll({ clip, track }: { clip: AudioClip; track: ClipTrack }) {
   }, [clip, track, notes, total]);
   return (
     <div className="v2-ae-pattern">
-      <div className="v2-ae-wave"><canvas ref={ref} aria-label={`${trackLabel(track)} notes`} role="img" /></div>
+      <div className="v2-ae-wave"><canvas ref={ref} aria-label={`${trackLabel(track, store)} notes`} role="img" /></div>
       <p className="v2-ce-hint">{notes.length} note{notes.length === 1 ? "" : "s"} with exact timing ({clip.stepsPerBeat ?? 4} steps per beat{clip.tempoMap?.length ? `, ${clip.tempoMap.length} tempo change${clip.tempoMap.length > 1 ? "s" : ""}` : ""}). This clip is finer than the step grid, so notes are shown read-only; change the instrument, sound and mix here, or edit the notes in the JSON.</p>
     </div>
   );
@@ -215,9 +223,10 @@ function PianoRoll({ clip, track }: { clip: AudioClip; track: ClipTrack }) {
 
 function StepGrid({ clip, track, set }: { clip: AudioClip; track: ClipTrack; set: (t: ClipTrack, key?: string) => void }) {
   const drums = track.instrument === "drums";
-  const [octave, setOctave] = useState(octaveFor(track));
-  const [len, setLen] = useState(track.instrument === "pad" || (track.instrument === "sampler" && samplerPack(track.sampler)?.kind === "sustain") ? 8 : track.instrument === "bass" ? 2 : 1);
-  useEffect(() => { setOctave(octaveFor(track)); }, [track.id, track.instrument, track.sampler]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { store } = useContext(PackCtx);
+  const [octave, setOctave] = useState(octaveFor(track, store));
+  const [len, setLen] = useState(track.instrument === "pad" || (track.instrument === "sampler" && packOf(track, store).kind === "sustain") ? 8 : track.instrument === "bass" ? 2 : 1);
+  useEffect(() => { setOctave(octaveFor(track, store)); }, [track.id, track.instrument, track.sampler]); // eslint-disable-line react-hooks/exhaustive-deps
   const steps = gridSteps(clip), spb = clip.stepsPerBeat ?? 4;
   const rows: { key: string; label: string; match: (n: ClipNote) => boolean; pitch: string | number }[] = drums
     ? DRUMS.map((d) => ({ key: d, label: d, match: (n: ClipNote) => n.pitch === d, pitch: d }))
@@ -248,7 +257,7 @@ function StepGrid({ clip, track, set }: { clip: AudioClip; track: ClipTrack; set
         <button type="button" className="v2-btn" disabled={!notes.length} onClick={() => set({ ...track, notes: [] })}>Clear</button>
       </div>
       {outOfOctave > 0 && <p className="v2-ce-hint">{outOfOctave} note{outOfOctave > 1 ? "s are" : " is"} in another octave.</p>}
-      <div className="v2-ae-grid" role="grid" aria-label={`${trackLabel(track)} steps`} style={{ ["--ae-steps" as string]: steps }}>
+      <div className="v2-ae-grid" role="grid" aria-label={`${trackLabel(track, store)} steps`} style={{ ["--ae-steps" as string]: steps }}>
         {rows.map((row) => (
           <div key={row.key} role="row" className={`v2-ae-row ${!drums && /#/.test(row.label) ? "is-sharp" : ""}`}>
             <span role="rowheader" className="v2-ae-rowhead">{row.label}</span>
@@ -299,13 +308,14 @@ function Slider({ label, value, min, max, step, unit, onChange, hint }: { label:
 
 function SoundTab({ track, set }: { track: ClipTrack; set: (t: ClipTrack, key?: string) => void }) {
   const specs = paramSpecs(track);
+  const { store, host } = useContext(PackCtx);
   const synth = !["drums", "noise", "sfx", "sampler"].includes(track.instrument);
   const changeInst = (inst: Instrument) => {
     if (inst === track.instrument) return;
     const evented = (i: Instrument) => i === "sfx" || i === "noise";
     const base = newTrack(inst, [], track.sfx ?? "whoosh");
     const keep = evented(inst) === evented(track.instrument) && (inst === "drums") === (track.instrument === "drums");
-    set({ ...track, instrument: inst, sfx: inst === "sfx" ? track.sfx ?? "whoosh" : undefined, sampler: inst === "sampler" ? track.sampler ?? "piano" : undefined, params: undefined, notes: evented(inst) ? undefined : keep ? track.notes : base.notes, events: evented(inst) ? (keep ? track.events : base.events) : undefined });
+    set({ ...track, instrument: inst, sfx: inst === "sfx" ? track.sfx ?? "whoosh" : undefined, sampler: inst === "sampler" ? track.sampler ?? "piano" : undefined, samplerFallback: inst === "sampler" ? track.samplerFallback : undefined, params: undefined, notes: evented(inst) ? undefined : keep ? track.notes : base.notes, events: evented(inst) ? (keep ? track.events : base.events) : undefined });
   };
   return (
     <div className="v2-ce-panel">
@@ -322,9 +332,12 @@ function SoundTab({ track, set }: { track: ClipTrack; set: (t: ClipTrack, key?: 
       {track.instrument === "sampler" && <>
         <span className="v2-ce-label">Recorded instrument</span>
         <div className="v2-tp-chips" role="radiogroup" aria-label="Recorded instrument">
-          {SAMPLER_PACKS.map((p) => <button key={p.id} type="button" role="radio" aria-checked={track.sampler === p.id} title={p.description} className={`v2-chip ${track.sampler === p.id ? "is-active" : ""}`} onClick={() => set({ ...track, sampler: p.id })}>{p.name}</button>)}
+          {SAMPLER_PACKS.map((p) => <button key={p.id} type="button" role="radio" aria-checked={track.sampler === p.id} title={p.description} className={`v2-chip ${track.sampler === p.id ? "is-active" : ""}`} onClick={() => set({ ...track, ...samplerFields(p) })}>{p.name}</button>)}
         </div>
-        <p className="v2-ce-hint">{samplerPack(track.sampler)?.description} Recordings: VSCO-2-CE (CC0); they download the first time they play.</p>
+        <span className="v2-ce-label">Your instrument packs</span>
+        <UserPackChips selected={track.sampler} onPick={(p) => set({ ...track, ...samplerFields(p) })} />
+        {host && <PackImportButton host={host} onImported={(p) => set({ ...track, ...samplerFields(p) })} />}
+        <SamplerHint track={track} store={store} />
       </>}
       {specs.length > 0 && <span className="v2-ce-label">{track.instrument === "sfx" ? "Designer" : "Shape"}</span>}
       <div className="v2-ae-sliders">
@@ -438,11 +451,38 @@ function TemplateList({ onPick }: { onPick: (c: AudioClip) => void }) {
   );
 }
 
-function AddTrackList({ onPick }: { onPick: (i: Instrument, s?: SfxId, p?: SamplerId) => void }) {
+/** #347: the project's imported packs as chips (the pack chooser), or a line saying there are none yet. */
+function UserPackChips({ selected, onPick, radio = true }: { selected?: string; onPick: (p: ProjectSamplerPack) => void; radio?: boolean }) {
+  const { store } = useContext(PackCtx);
+  const packs = Object.values(store ?? {}).sort((a, b) => a.name.localeCompare(b.name));
+  if (!packs.length) return <p className="v2-ce-hint">None yet. Import a zip or audio files named by note (C4.wav, F#3_p.wav, 60.mp3), with an optional manifest.json or .sfz.</p>;
+  return (
+    <div className="v2-tp-chips" {...(radio ? { role: "radiogroup", "aria-label": "Your instrument packs" } : {})}>
+      {packs.map((p) => { const s = packSummary(p), on = selected === s.ref; return (
+        <button key={p.id} type="button" {...(radio ? { role: "radio", "aria-checked": on } : {})} className={`v2-chip ${on ? "is-active" : ""}`} title={`${s.ref} · ${s.zones} zones${s.layers > 1 ? `, ${s.layers} layers` : ""} · ${noteName(s.range[0])}–${noteName(s.range[1])} · ${s.kb} KB`} onClick={() => onPick(p)}>{p.name}</button>
+      ); })}
+    </div>
+  );
+}
+
+/** What the selected pack is, and a warning when a project pack is missing (the track plays its fallback). */
+function SamplerHint({ track, store }: { track: ClipTrack; store?: SamplerPackStore }) {
+  const r = packOf(track, store);
+  const missing = samplerRefIssues({ tracks: [track] }, store)[0];
+  if (missing) return <p className="v2-ce-hint v2-pack-error" role="alert">{missing.message}</p>;
+  if (r.source === "project") { const s = packSummary(r.pack!); return <p className="v2-ce-hint">Your pack "{r.name}" ({s.ref}): {s.zones} recordings{s.layers > 1 ? ` in ${s.layers} velocity layers` : ""}, {noteName(s.range[0])}–{noteName(s.range[1])}, {r.kind === "sustain" ? "sustained" : "decaying"}. Stored in this project and carried by project export.</p>; }
+  return <p className="v2-ce-hint">{samplerPack(track.sampler)?.description} Recordings: VSCO-2-CE (CC0); they download the first time they play.</p>;
+}
+
+function AddTrackList({ onPick }: { onPick: (i: Instrument, s?: SfxId, p?: { id: string } | ProjectSamplerPack) => void }) {
+  const { host } = useContext(PackCtx);
   return (
     <div className="v2-ae-addlist">
       <span className="v2-ce-label">Recorded instruments</span>
-      <div className="v2-tp-chips">{SAMPLER_PACKS.map((p) => <button key={p.id} type="button" className="v2-chip" title={p.description} onClick={() => onPick("sampler", undefined, p.id)}>{p.name}</button>)}</div>
+      <div className="v2-tp-chips">{SAMPLER_PACKS.map((p) => <button key={p.id} type="button" className="v2-chip" title={p.description} onClick={() => onPick("sampler", undefined, p)}>{p.name}</button>)}</div>
+      <span className="v2-ce-label">Your instrument packs</span>
+      <UserPackChips radio={false} onPick={(p) => onPick("sampler", undefined, p)} />
+      {host && <PackImportButton host={host} onImported={(p) => onPick("sampler", undefined, p)} />}
       <span className="v2-ce-label">Synths and drums</span>
       <div className="v2-tp-chips">{INSTRUMENTS.filter((i) => i !== "sfx" && i !== "sampler").map((i) => <button key={i} type="button" className="v2-chip" onClick={() => onPick(i)}>{INST_LABEL[i]}</button>)}</div>
       <span className="v2-ce-label">Sound effects</span>
@@ -451,10 +491,11 @@ function AddTrackList({ onPick }: { onPick: (i: Instrument, s?: SfxId, p?: Sampl
   );
 }
 
-export function AudioEditor({ source, mobile, onSave, onClose, create }: {
+export function AudioEditor({ source, mobile, onSave, onClose, create, packs }: {
   /** The clip JSON to edit (undefined: a new clip from the Lo-fi beat template). */ source?: string;
   mobile: boolean; onSave: (clip: AudioClip) => Promise<void> | void; onClose: () => void;
   /** A new clip (Add Audio → Create): the primary action adds it to the timeline. */ create?: boolean;
+  /** #347: the project's sampler packs and their import (the pack chooser lists them). */ packs?: SamplerPackHost;
 }) {
   const start = useMemo(() => {
     if (source === undefined) return { clip: newAudioClip(), issues: [] as ClipIssue[] };
@@ -484,7 +525,7 @@ export function AudioEditor({ source, mobile, onSave, onClose, create }: {
     if (!r.ok) { setIssues(r.issues); setTab("clip"); return; }
     ask(`Import "${r.clip.name}"?`, "This replaces the tracks you're editing (Undo brings them back).", "Import", () => load(r.clip, r.issues));
   };
-  const addTrack = (i: Instrument, s?: SfxId, p?: SamplerId) => { setAdding(false); const t = newTrack(i, clip.tracks.map((x) => x.id), s, p); commit({ ...clip, tracks: [...clip.tracks, t] }); setSel(t.id); setTab(i === "sfx" ? "sound" : "pattern"); };
+  const addTrack = (i: Instrument, s?: SfxId, p?: { id: string } | ProjectSamplerPack) => { setAdding(false); const f = p ? samplerFields(p) : undefined; const t = newTrack(i, clip.tracks.map((x) => x.id), s, f?.sampler, f?.samplerFallback); commit({ ...clip, tracks: [...clip.tracks, t] }); setSel(t.id); setTab(i === "sfx" ? "sound" : "pattern"); };
   const removeTrack = (id: string) => { const rest = clip.tracks.filter((t) => t.id !== id); commit({ ...clip, tracks: rest }); setSel(rest[0]?.id ?? ""); };
   const save = async () => {
     if (!canSave) return;
@@ -514,16 +555,19 @@ export function AudioEditor({ source, mobile, onSave, onClose, create }: {
         <span key={t.id} className={`v2-ae-track ${track?.id === t.id ? "is-active" : ""} ${t.mute ? "is-muted" : ""}`}>
           <button type="button" role="option" aria-selected={track?.id === t.id} className="v2-ae-trackbtn" onClick={() => { setSel(t.id); if (tab === "clip") setTab("pattern"); }}>
             <Icon g={t.instrument === "sfx" ? "effect" : t.instrument === "drums" ? "▤" : t.instrument === "noise" ? "⤓" : "♫"} size={16} />
-            <span>{trackLabel(t)}</span>
+            <span>{trackLabel(t, packs?.store)}</span>
           </button>
-          {track?.id === t.id && clip.tracks.length > 1 && <button type="button" className="v2-btn v2-ce-icon v2-ae-trackdel" aria-label={`Remove track ${trackLabel(t)}`} onClick={() => removeTrack(t.id)}><Icon g="✕" size={16} /></button>}
+          {track?.id === t.id && clip.tracks.length > 1 && <button type="button" className="v2-btn v2-ce-icon v2-ae-trackdel" aria-label={`Remove track ${trackLabel(t, packs?.store)}`} onClick={() => removeTrack(t.id)}><Icon g="✕" size={16} /></button>}
         </span>
       ))}
       <button type="button" className="v2-btn v2-ae-addtrack" aria-haspopup="dialog" aria-expanded={adding} onClick={() => setAdding(!adding)}><Icon g="＋" /> Track</button>
     </div>
   );
 
+  const packCtx = useMemo(() => ({ store: packs?.store, host: packs }), [packs]);
+  const packIssues = useMemo(() => samplerRefIssues(clip, packs?.store), [clip, packs?.store]);
   return (
+    <PackCtx.Provider value={packCtx}>
     <div className={`v2-code-editor v2-ce v2-ae ${mobile ? "is-mobile" : ""}`} role="dialog" aria-modal="true" aria-label="Audio editor" onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }} onDrop={onDrop}>
       <header className="v2-ce-bar">
         {mobile && <button type="button" className="v2-btn v2-ce-icon" aria-label="Cancel" title="Cancel" onClick={close}><Icon g="✕" /></button>}
@@ -546,12 +590,12 @@ export function AudioEditor({ source, mobile, onSave, onClose, create }: {
           <div role="tablist" aria-label="Editor tabs" className="v2-ce-tabs">
             {TABS.map((t) => (
               <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`v2-ce-tab ${tab === t.id ? "is-active" : ""}`} onClick={() => setTab(t.id)}>
-                {t.label}{t.id === "clip" && issues.some((i) => i.level === "error") && <span className="v2-ce-dot" aria-label="has errors" />}
+                {t.label}{t.id === "clip" && [...issues, ...packIssues].some((i) => i.level === "error") && <span className="v2-ce-dot" aria-label="has errors" />}
               </button>
             ))}
           </div>
           <div role="tabpanel" className="v2-ce-body" aria-label={TABS.find((t) => t.id === tab)!.label}>
-            {tab === "clip" ? <ClipTab clip={clip} commit={commit} onImport={(f) => void importFile(f)} issues={issues} /> : panel}
+            {tab === "clip" ? <ClipTab clip={clip} commit={commit} onImport={(f) => void importFile(f)} issues={[...issues, ...packIssues]} /> : panel}
           </div>
         </section>
         {!mobile && (
@@ -565,6 +609,7 @@ export function AudioEditor({ source, mobile, onSave, onClose, create }: {
       {adding && mobile && <Sheet label="Add track" onClose={() => setAdding(false)} snaps={[0.45, 0.7]} initial={0}><AddTrackList onPick={addTrack} /></Sheet>}
       {confirm && <Confirm title={confirm.title} body={confirm.body} ok={confirm.ok} onCancel={() => setConfirm(null)} onOk={() => { const r = confirm.run; setConfirm(null); r(); }} />}
     </div>
+    </PackCtx.Provider>
   );
 }
 

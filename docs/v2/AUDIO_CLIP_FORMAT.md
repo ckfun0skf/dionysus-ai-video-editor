@@ -33,7 +33,8 @@ Where it is used:
   "tracks": [ {
     "id": string, "name"?: string,
     "instrument": "piano" | "pad" | "bass" | "pluck" | "lead" | "sampler" | "drums" | "noise" | "sfx",
-    "sampler"?: "piano" | "strings" | "pizzicato" | "cello" | "violin" | "horn" | "flute" | "harp" | "glockenspiel" | "timpani",   // instrument "sampler" only: a recorded instrument
+    "sampler"?: "piano" | "strings" | "pizzicato" | "cello" | "violin" | "horn" | "flute" | "harp" | "glockenspiel" | "timpani" | "asset:<id>",   // instrument "sampler" only: a recorded instrument (built-in, or a pack imported into the project)
+    "samplerFallback"?: "piano" | "strings" | "pizzicato" | "cello" | "violin" | "horn" | "flute" | "harp" | "glockenspiel" | "timpani",   // with "asset:<id>": the built-in pack that plays where the project doesn't have that pack
     "sfx"?: "whoosh" | "impact" | "riser" | "beep" | "glitch" | "wind" | "rain",   // instrument "sfx" only
     "notes"?: [ { "step": integer ≥ 0, "pitch": "C4" | MIDI 0–127, "len"?: steps (default 1), "vel"?: 0–1 } ],   // synths, sampler and drums
     "events"?: [ { "t": seconds, "dur": seconds, "vel"?: 0–1 } ],    // noise and sfx
@@ -56,6 +57,7 @@ Where it is used:
   - "harp" (E1–F7, rings and decays): Concert harp, plucked; arpeggios and glissando-like runs.
   - "glockenspiel" (G5–C8, rings and decays): Glockenspiel, bright and high (G5–C8); music-box and sparkle lines.
   - "timpani" (D2–A3, rings and decays): Orchestral timpani hits, soft and loud; tune notes around D2–A3.
+  - "asset:<id>": a pack the user imported into the project (their own recordings; list_sampler_packs lists them). Use it only when the user names one, and give "samplerFallback" (the pack's built-in fallback): a project without the pack plays that instead.
 - drums: "notes" whose "pitch" is a drum name: kick, snare, hat, openhat, clap, tom ("len" is ignored).
 - noise: "events" of filtered noise. Params: color 0–2 (default 1): 0 white, 1 pink, 2 brown.; tone 0–1 (default 0.5): Low-pass cutoff (dark to bright).; attack 0–4 s (default 0.2): Fade-in seconds.; release 0–4 s (default 0.4): Fade-out seconds..
 - sfx "whoosh": "events". Params: tone 0–1 (default 0.55): Centre brightness.; sweep 0–1 (default 0.7): How far the band moves.; peak 0.1–0.9 (default 0.6): Where the loudest point falls (fraction of the event)..
@@ -140,8 +142,62 @@ Each pack folder has a `manifest.json`:
 ```
 
 `file` is relative to the manifest; `"../<pack>/<file>"` shares a recording of another pack (the `strings` pack uses
-the `cello` pack's low notes). Files are mono MP3, which every browser decodes, Safari included. User-supplied packs are
-a planned follow-up (#345).
+the `cello` pack's low notes). Files are mono MP3, which every browser decodes, Safari included.
+
+### User sample packs (#347)
+
+Your own recordings can be imported into a project as an instrument pack and played by a sampler track like a
+built-in one:
+
+```jsonc
+{ "id": "gtr", "instrument": "sampler",
+  "sampler": "asset:my-guitar",   // "asset:" + the pack id (lower-case letters, digits, "-", "_")
+  "samplerFallback": "harp",      // optional: the built-in pack to play where the project doesn't have this pack
+  "notes": [ { "step": 0, "pitch": "E3", "len": 4 } ] }
+```
+
+- **Backward compatible.** Built-in ids are unchanged and old clips play exactly as before; `samplerFallback` is only
+  read with an `asset:` ref (elsewhere it is ignored with a warning; a value that is not a built-in id is an error).
+- **Import.** Audio editor → a Recorded track → Sound → **Import pack…** (also in the Add track list), or Add audio →
+  **Import instrument pack…**, or the agent tool `import_sampler_pack`. Give a zip, or audio files (`.wav`, `.mp3`,
+  `.ogg`, `.oga`, `.opus`, `.flac`, `.m4a`, `.aac`; WAV and MP3 decode in every browser) plus an optional manifest or
+  `.sfz`. The recordings are stored in the project's blob store (IndexedDB) like other media, the pack in
+  `project.samplerPacks[id]`; the import is one undo step. Limits: **64 MB** per pack, **16 MB** per recording,
+  **256** recordings; over a limit the import is refused with the reason and nothing is stored.
+- **Mapping, in this order.**
+  1. A `dionysus.samplerpack/1` manifest (any `.json` with that format, or the tool's `manifest`): its zones as
+     above, with `file` naming a file of the import (a path in the zip or just the file name). `"../<pack>/"` refs are
+     for built-in packs only.
+  2. A basic **SFZ** subset (a `.sfz` file, or the tool's `sfz`): `<control>`, `<global>`, `<master>`, `<group>` and
+     `<region>` headers (defaults inherit) with the opcodes `sample`, `key`, `lokey`, `hikey`, `pitch_keycenter`
+     (default 60), `lovel`, `hivel`, `volume` (dB), `tune` (cents), `ampeg_attack`, `ampeg_release` and
+     `default_path`. Other opcodes (loops in samples, round robins, filters, `trigger=release`, …) are ignored with one
+     warning listing them; for sustain loops use a manifest (`loopStart` / `loopEnd` in seconds).
+  3. Otherwise **note names in the file names**: a note `C4`, `F#3`, `Bb2`, `a0` (C4 = MIDI 60; the last one in the
+     name wins), or else a MIDI number (`60.wav`, `piano-060.wav`), plus an optional **velocity layer**: a dynamic
+     (`ppp` … `fff`) or a numbered layer (`v1`, `vel2`, `layer3`, `l1`). Layers are ordered softest first and split
+     1–127 evenly; within a layer each recording plays the notes halfway to its neighbours (the lowest from 0, the
+     highest to 127). Files without a note are skipped with a warning; a second file for the same note and layer
+     (round robin) is skipped with a warning.
+- **Kind and envelope.** `kind` is `"decay"` unless the manifest or the import says `"sustain"`; attack and release
+  come from the manifest / SFZ, else 3 ms / 0.3 s (decay) or 20 ms / 0.5 s (sustain). The track's `attack`, `release`
+  and `tone` params work as for built-in packs.
+- **Missing pack.** When a clip names `asset:<id>` and the project has no such pack (a clip pasted from another
+  project, or the pack was removed), it is a **validation error** with the reason: the Audio editor shows it on the
+  Sound and Clip tabs, and the agent's `create_audio` refuses the clip. Rendering never fails on it: the track plays
+  its `samplerFallback`, else `piano`. The editor and the agent write `samplerFallback` (the built-in pack nearest to
+  the pack in kind and range) whenever a track picks a project pack, so a copied clip stays close to the original.
+- **Portability.** Project export (`.dionysus.zip`) carries the pack and its recordings, de-duplicated like media;
+  import stores them under fresh keys and the pack keeps its id, so `asset:<id>` refs keep working.
+- **Clean-up and deletion.** Audio made from a clip records the packs it plays (`media.samplerPacks` on its version).
+  Clean up project lists **Unused instrument packs** (packs no audio version plays; unchecked by default) and never
+  offers one a clip uses; `delete_sampler_pack` and `delete_assets { samplerPacks }` refuse a pack that is still
+  played. The storage clean-up keeps a pack's recordings while the pack is in the project.
+- **Determinism.** A pack's recordings are decoded once per blob and sample rate, and the render that saves the clip
+  (the WAV that the timeline, preview and export all play) is the same offline render the editor previews, so preview
+  and export are identical.
+- **Agent tools.** `list_sampler_packs` (built-in and project packs with their refs, fallback and the audio that uses
+  them), `import_sampler_pack`, `delete_sampler_pack` (docs/v2/WEB_MCP.md).
 
 ## Reverb spaces (P91)
 

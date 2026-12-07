@@ -9,6 +9,7 @@ import { CodeEditor } from "../CodeEditor";
 import { htmlPlacementOf, htmlPreviewParams, mixFromPlayer } from "../codeClipMix";
 import { AudioClipImport, AudioEditor } from "../AudioEditor";
 import { storeAudioClip } from "../audioClipAsset";
+import { useSamplerPackHost } from "../SamplerPacks";
 import { draftShotScene, readSceneInput, storeSceneMedia } from "../sceneAsset";
 import { audioClipPrompt, newId, type AudioClip } from "../../domain";
 import { htmlParamSpecs } from "../HtmlParamsPanel";
@@ -70,6 +71,7 @@ export function StoryDetail({ project, target, thumbs, engine, blobs, player, mo
   const [deleteAsk, setDeleteAsk] = useState<{ versionId: string; plan: Extract<ReturnType<typeof clipVersion.versionDeletePlan>, { ok: true }> }>();
   const [saveMode, setSaveMode] = useState<clipVersion.VersionSaveMode>(() => clipVersion.versionSaveModeOf(project));
   const modelList = useId();
+  const packHost = useSamplerPackHost(engine, blobs, project.samplerPacks);
   const models = board.usedModels(project);
   useEffect(() => { if (!refNote) return; const t = setTimeout(() => setRefNote(undefined), 6000); return () => clearTimeout(t); }, [refNote]);
   useEffect(() => { if (!swapNote) return; const t = setTimeout(() => setSwapNote(undefined), 6000); return () => clearTimeout(t); }, [swapNote]);
@@ -167,7 +169,7 @@ export function StoryDetail({ project, target, thumbs, engine, blobs, player, mo
   const audioDialog = () => {
     if (!audioFor) return null;
     const host = document.querySelector(".v2-app") ?? document.body;
-    return createPortal(<AudioEditor source={audioFor.source} create={!audioFor.source} mobile={mobile} onSave={(c) => { setAudioFor(undefined); void addAudioClip(c); }} onClose={() => setAudioFor(undefined)} />, host);
+    return createPortal(<AudioEditor source={audioFor.source} create={!audioFor.source} mobile={mobile} packs={packHost} onSave={(c) => { setAudioFor(undefined); void addAudioClip(c); }} onClose={() => setAudioFor(undefined)} />, host);
   };
   /** Add a validated single-file HTML clip as a new version (V2-HTML-PKG). */
   const addHtml = (html: string, name: string, mode?: clipVersion.VersionSaveMode) => run("Adding…", async () => {

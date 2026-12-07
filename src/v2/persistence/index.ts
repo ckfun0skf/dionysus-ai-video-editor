@@ -15,3 +15,4 @@ export {
   fetchPluginPackage, loadProjectPlugins, pluginBlobKey, pluginContentHash, pluginLockOf, pluginPackageFrom, pluginProjectProblem, pluginSwitchOf, pluginUrlProblem, pluginZipBlob, readPluginZip, storePluginPackage, syncProjectPlugins,
   type PluginLibrary, type PluginLibraryEntry, type PluginLoadResult, type PluginPackage, type PluginReadOptions,
 } from "./plugins";
+export { importSamplerPack, type PackImportResult, type PackSourceFile } from "./samplerPackImport";
