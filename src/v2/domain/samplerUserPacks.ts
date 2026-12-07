@@ -405,3 +405,19 @@ export function packSummary(k: ProjectSamplerPack) {
   const layers = new Set(k.manifest.zones.map((z) => `${z.velLo}-${z.velHi}`)).size;
   return { ref: userPackRef(k.id), id: k.id, name: k.name, kind: k.manifest.kind, range: k.range, zones: k.manifest.zones.length, layers, kb: Math.round(packBytes(k) / 1024), mapping: k.mapping, fallback: k.fallback, ...(k.manifest.license ? { license: k.manifest.license } : {}) };
 }
+
+/**
+ * Fill in `samplerFallback` on tracks that play a project pack without one (the pack's own nearest built-in), so the
+ * clip still plays sensibly when copied to a project without the pack. Returns the same clip when nothing changes.
+ */
+export function withPackFallbacks<C extends { tracks: { instrument: string; sampler?: string; samplerFallback?: SamplerId }[] }>(c: C, store: SamplerPackStore | undefined): C {
+  let changed = false;
+  const tracks = c.tracks.map((t) => {
+    const id = t.instrument === "sampler" && t.sampler ? userPackId(t.sampler) : undefined;
+    const k = id !== undefined ? store?.[id] : undefined;
+    if (!k || t.samplerFallback) return t;
+    changed = true;
+    return { ...t, samplerFallback: k.fallback };
+  });
+  return changed ? { ...c, tracks } : c;
+}
