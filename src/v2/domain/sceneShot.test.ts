@@ -155,7 +155,7 @@ describe("storyboard → sequence", () => {
     // A clean review for every shot.
     for (const s of r.shots) expect(s.report.open, s.line.action).toEqual([]);
     expect(r.shots[3].doc.durationSec).toBe(3);
-  });
+  }, 20_000); // four shots built and reviewed: near the 5 s default under a loaded CI runner
   it("a change of light carries on: the next shot starts at the time the last ended", () => {
     const r = filmSequence({ template: "village-street", mood: "dusk fading to night", shots: ["Hero walks to the lantern | wide", "Hero waves | close-up"] });
     if ("error" in r) throw new Error(r.error);
