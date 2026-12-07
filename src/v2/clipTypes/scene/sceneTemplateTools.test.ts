@@ -106,3 +106,32 @@ describe("Scene Phase 7 template tools", () => {
     expect(wrong.text).toContain("use_template");
   });
 });
+
+describe("Scene Phase 10 style tools", () => {
+  it("use_template and set_scene_world take a style (words too), set_scene_light a halo, set_scene_object a style", async () => {
+    const e = new Engine(createProject("t")), a = api(e);
+    const r = await run(a, "use_template", { template: "village-street", style: "BotW-like" });
+    expect(r.ok, r.text).toBe(true);
+    const clipId = r.json.clipId as string;
+    expect((await sceneOfClip(e.getState().project, a, clipId)).world!.style).toBe("painterly");
+    const w = await run(a, "set_scene_world", { clipId, style: "low-poly diorama", shadows: "vsm" });
+    expect(w.ok, w.text).toBe(true);
+    let d = await sceneOfClip(e.getState().project, a, clipId);
+    expect(d.world!.style).toBe("diorama");
+    expect(d.world!.shadows).toEqual({ type: "vsm" });
+    expect((await run(a, "set_scene_world", { clipId, style: "photoreal" })).ok).toBe(false);
+    const lamp = d.world!.lights!.findIndex((l) => l.type === "point");
+    expect((await run(a, "set_scene_light", { clipId, light: lamp, halo: { size: 2 } })).ok).toBe(true);
+    const obj = d.objects.find((o) => !o.character && !o.terrain && !o.scatter && !o.water && !o.particles)!.id;
+    expect((await run(a, "set_scene_object", { clipId, objectId: obj, props: { style: "anime cel" } })).ok).toBe(true);
+    expect((await run(a, "set_scene_object", { clipId, objectId: obj, props: { style: "shiny" } })).ok).toBe(false);
+    d = await sceneOfClip(e.getState().project, a, clipId);
+    expect(d.world!.lights![lamp].halo).toEqual({ size: 2 });
+    expect(d.objects.find((o) => o.id === obj)!.style).toBe("anime");
+    expect(validateScene(d).filter((i) => i.level === "error")).toEqual([]);
+    expect((await run(a, "set_scene_world", { clipId, style: null, shadows: null })).ok).toBe(true);
+    d = await sceneOfClip(e.getState().project, a, clipId);
+    expect(d.world!.style).toBeUndefined();
+    expect(d.world!.shadows).toBeUndefined();
+  });
+});

@@ -86,8 +86,13 @@ export interface SceneScatter {
   onTerrain?: boolean;
   /** Sway in the wind: 0 (still, default) to 2. */
   wind?: number;
-  /** Distance culling: chunks farther than this from the camera are not drawn. */
-  lod?: { distance: number };
+  /**
+   * Distance culling: chunks farther than `distance` from the camera are not drawn. Scene Phase 10 (#365): chunks
+   * farther than `simplify` draw a simpler mesh (vertex clustering on a grid of `detail` cells across, 2–32, default 6).
+   */
+  lod?: { distance?: number; simplify?: number; detail?: number };
+  /** Scene Phase 10 (#365): shadows and outlines sway with the copies, and copies draw the material's outline (default false). */
+  fullSway?: boolean;
 }
 
 export interface SceneWater {
@@ -108,6 +113,11 @@ export interface SceneWater {
   /** How deep it carves a bed into terrain (units); default 0.4. */
   depth?: number;
   opacity?: number;
+  /**
+   * Scene Phase 10 (#365): depth-aware shoreline (units, default 0 = off): foam where anything — banks, rocks, legs,
+   * piers — meets the water, and colour that deepens with the real depth below the surface.
+   */
+  shore?: number;
 }
 
 export const PARTICLE_PRESETS = ["dust", "fireflies", "rain", "snow", "embers"] as const;
@@ -583,11 +593,15 @@ export function sceneWorldData(doc: SceneDoc | undefined): Record<string, unknow
     } else if (k === "scatter") {
       const s = o.scatter!;
       out[o.id] = { kind: k, instances: f32(scatterInstances(doc, o)), stride: SCATTER_STRIDE, wind: num(s.wind) ? clamp(s.wind, 0, 4) : 0, lod: isObj(s.lod) && num(s.lod.distance) && s.lod.distance > 0 ? s.lod.distance : 0, area: sizeOf(s.area, [20, 20]) };
+      // Scene Phase 10 (#365): only when used, so older scenes' data (and page keys) stay the same.
+      if (isObj(s.lod) && num(s.lod.simplify) && s.lod.simplify > 0) Object.assign(out[o.id] as object, { simplify: s.lod.simplify, detail: num(s.lod.detail) ? clamp(Math.round(s.lod.detail), 2, 32) : 6 });
+      if (s.fullSway === true) Object.assign(out[o.id] as object, { fullSway: true });
     } else if (k === "water") {
       const w = o.water!, sh = waterShape(o)!;
       out[o.id] = {
         kind: k, shape: sh, color: isColor(w.color) ? w.color : "#3fa7c9", deep: isColor(w.deep) ? w.deep : "#1d5f8a", foam: isColor(w.foam) ? w.foam : "#ffffff",
         foamWidth: num(w.foamWidth) && w.foamWidth >= 0 ? w.foamWidth : 0.25, waves: num(w.waves) ? clamp(w.waves, 0, 1) : 0.5, speed: num(w.speed) ? w.speed : 0.6, opacity: num(w.opacity) ? clamp(w.opacity, 0, 1) : 0.88,
+        ...(num(w.shore) && w.shore > 0 ? { shore: Math.min(w.shore, 20) } : {}),
       };
     } else out[o.id] = { kind: k, ...particleSpec(o)! };
   }
@@ -681,7 +695,7 @@ export function validateWorldObject(o: Record<string, unknown>, p: string, files
   if (o.scatter !== undefined) {
     const s = o.scatter, q = `${p}.scatter`;
     if (!isObj(s)) { err(q, "must be an object { count?, area?, seed?, spacing?, scale?, rotation?, tilt?, vary?, avoid?, exclude?, wind?, lod? }."); return; }
-    checkKeys(s, ["count", "area", "round", "seed", "spacing", "scale", "rotation", "tilt", "vary", "avoid", "exclude", "margin", "maxSlope", "onTerrain", "wind", "lod"], q, err);
+    checkKeys(s, ["count", "area", "round", "seed", "spacing", "scale", "rotation", "tilt", "vary", "avoid", "exclude", "margin", "maxSlope", "onTerrain", "wind", "lod", "fullSway"], q, err);
     if (s.count !== undefined && !(num(s.count) && s.count >= 0 && s.count <= SCATTER_MAX)) err(`${q}.count`, `must be 0–${SCATTER_MAX}.`);
     if (s.area !== undefined && !sizeOk(s.area)) err(`${q}.area`, "must be a number or [width, depth] above 0.");
     if (s.seed !== undefined && !num(s.seed)) err(`${q}.seed`, "must be a number.");
@@ -691,8 +705,17 @@ export function validateWorldObject(o: Record<string, unknown>, p: string, files
     if (s.vary !== undefined && !rangeOk(s.vary, 0, 1)) err(`${q}.vary`, "must be 0–1.");
     if (s.margin !== undefined && !(num(s.margin) && s.margin >= 0)) err(`${q}.margin`, "must be units ≥ 0.");
     if (s.wind !== undefined && !rangeOk(s.wind, 0, 4)) err(`${q}.wind`, "must be 0 (still) to 4.");
-    for (const k of ["round", "avoid", "onTerrain"] as const) if (s[k] !== undefined && typeof s[k] !== "boolean") err(`${q}.${k}`, "must be true or false.");
-    if (s.lod !== undefined && !(isObj(s.lod) && num(s.lod.distance) && s.lod.distance > 0)) err(`${q}.lod`, "must be { distance: units above 0 }.");
+    for (const k of ["round", "avoid", "onTerrain", "fullSway"] as const) if (s[k] !== undefined && typeof s[k] !== "boolean") err(`${q}.${k}`, "must be true or false.");
+    if (s.lod !== undefined) {
+      const l = s.lod as Record<string, unknown>;
+      const pos = (v: unknown) => v === undefined || (num(v) && v > 0);
+      if (!isObj(l) || (l.distance === undefined && l.simplify === undefined) || !pos(l.distance) || !pos(l.simplify)) err(`${q}.lod`, "must be { distance?: units above 0, simplify?: units above 0, detail?: 2–32 } with distance or simplify.");
+      else {
+        checkKeys(l, ["distance", "simplify", "detail"], `${q}.lod`, err);
+        if (l.detail !== undefined && !rangeOk(l.detail, 2, 32)) err(`${q}.lod.detail`, "must be 2–32 grid cells.");
+        if (num(l.distance) && num(l.simplify) && l.simplify >= l.distance) warn(`${q}.lod.simplify`, "is not nearer than lod.distance, so no simple copies are drawn.");
+      }
+    }
     if (s.exclude !== undefined) {
       if (!Array.isArray(s.exclude)) err(`${q}.exclude`, "must be a list of object ids or { at: [x, z], radius? | size?: [w, d], rotation? }.");
       else s.exclude.forEach((e, i) => { if (!(typeof e === "string" && e) && !(isObj(e) && isXZ(e.at))) err(`${q}.exclude[${i}]`, "must be an object id or { at: [x, z], radius? | size?: [w, d], rotation? }."); });
@@ -702,13 +725,13 @@ export function validateWorldObject(o: Record<string, unknown>, p: string, files
   if (o.water !== undefined) {
     const w = o.water, q = `${p}.water`;
     if (!isObj(w)) { err(q, "must be an object { path?, width?, size?, round?, color?, deep?, foam?, foamWidth?, waves?, speed?, depth?, opacity? }."); return; }
-    checkKeys(w, ["path", "width", "size", "round", "color", "deep", "foam", "foamWidth", "waves", "speed", "depth", "opacity"], q, err);
+    checkKeys(w, ["path", "width", "size", "round", "color", "deep", "foam", "foamWidth", "waves", "speed", "depth", "opacity", "shore"], q, err);
     if (w.path !== undefined && !(Array.isArray(w.path) && w.path.length >= 2 && w.path.length <= 200 && w.path.every(isXZ))) err(`${q}.path`, "must be a list of 2–200 [x, z] points.");
     if (w.width !== undefined && !(num(w.width) && w.width > 0)) err(`${q}.width`, "must be above 0.");
     if (w.size !== undefined && !sizeOk(w.size)) err(`${q}.size`, "must be a number or [width, depth] above 0.");
     for (const k of ["color", "deep", "foam"] as const) if (w[k] !== undefined && !isColor(w[k])) err(`${q}.${k}`, "must be a colour like \"#3fa7c9\".");
     for (const k of ["waves", "opacity"] as const) if (w[k] !== undefined && !rangeOk(w[k], 0, 1)) err(`${q}.${k}`, "must be 0–1.");
-    for (const k of ["foamWidth", "depth"] as const) if (w[k] !== undefined && !(num(w[k]) && (w[k] as number) >= 0)) err(`${q}.${k}`, "must be units ≥ 0.");
+    for (const k of ["foamWidth", "depth", "shore"] as const) if (w[k] !== undefined && !(num(w[k]) && (w[k] as number) >= 0)) err(`${q}.${k}`, "must be units ≥ 0.");
     if (w.speed !== undefined && !num(w.speed)) err(`${q}.speed`, "must be a number (units per second).");
     if (w.round !== undefined && typeof w.round !== "boolean") err(`${q}.round`, "must be true or false.");
     if (w.path !== undefined && (w.size !== undefined || w.round !== undefined)) warn(`${q}`, "A stream (path) ignores size and round, which are for ponds.");

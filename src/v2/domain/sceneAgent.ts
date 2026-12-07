@@ -16,7 +16,8 @@ import {
   addSceneLight, addSceneObject, callTweens, defaultCallArgs, lightIdProblem, removeSceneEvent, removeSceneLight, removeSceneObject, renameSceneObject,
   addSceneAnimation, addSceneCamera, removeSceneAnimation, removeSceneCamera, setSceneShots, updateSceneCamera, roundSec, sceneCallArgs, sceneCalls, sceneCameraBase, sceneLightIndex, sceneLights, updateSceneLight, updateSceneLook, updateSceneObject, updateSceneWorld, type SceneArgField,
 } from "./sceneEdit";
-import { SCENE_LOOK_IDS } from "./sceneLook";
+import { SCENE_LOOK_IDS, SCENE_SHADOW_TYPES } from "./sceneLook";
+import { SCENE_STYLES, setSceneStyle, styleNameOf } from "./sceneStyle";
 import { BUILTIN_CLIP_NAMES, SCENE_CHARACTER_CALLS } from "./sceneCharacter";
 import { CLIP_ROLES } from "./sceneClips";
 import { SCENE_MOODS } from "./sceneActing";
@@ -138,7 +139,7 @@ const done = (before: SceneDoc, after: SceneDoc, info: Record<string, unknown>, 
   return g.error ? fail(g.error) : { ok: true, doc: after, info, warnings: g.warnings };
 };
 
-const OBJECT_KEYS = ["name", "shape", "size", "color", "position", "rotation", "scale", "visible", "opacity", "material", "character", "model", "animation", "nodes", "functions", "terrain", "scatter", "water", "particles"] as const;
+const OBJECT_KEYS = ["name", "shape", "size", "color", "position", "rotation", "scale", "visible", "opacity", "material", "style", "character", "model", "animation", "nodes", "functions", "terrain", "scatter", "water", "particles"] as const;
 type ObjectKey = (typeof OBJECT_KEYS)[number];
 
 /** Object fields from an input object; `null` removes a field. */
@@ -147,6 +148,12 @@ function objectPatch(from: Record<string, unknown>): { patch: Partial<Record<Obj
   for (const [k, v] of Object.entries(from)) {
     if (!(OBJECT_KEYS as readonly string[]).includes(k)) return { error: `Unknown object field "${k}". Fields: ${OBJECT_KEYS.join(", ")} (null removes one).` };
     if (k === "shape" && v !== null && !SCENE_SHAPES.includes(v as SceneShape)) return { error: `"shape" must be one of ${SCENE_SHAPES.join(", ")}.` };
+    // Scene Phase 10 (#365): a style preset by name or a word for it ("anime cel", "BotW-like"), or "none".
+    if (k === "style" && v !== null) {
+      const name = v === "none" ? "none" : styleNameOf(v);
+      if (!name) return { error: `"style" must be one of ${SCENE_STYLES.join(", ")} or "none" (null follows the scene's style).` };
+      patch.style = name; continue;
+    }
     patch[k as ObjectKey] = v === null ? undefined : v;
   }
   return { patch };
@@ -338,6 +345,19 @@ export function applySceneTool(name: SceneEditTool, doc: SceneDoc, a: Record<str
         if (a.wind !== null && !isObj(a.wind)) return fail('"wind" must be { strength?: 0–10, speed?: 0–20, direction?: degrees (0 = towards +x) }, or null.');
         d = setSceneWind(d, a.wind === null ? null : a.wind as never);
       }
+      // Scene Phase 10 (#365): the style preset (a name or a word for one; null removes it) and the shadow filter.
+      if (a.style !== undefined) {
+        const r = setSceneStyle(d, a.style);
+        if ("error" in r) return fail(r.error);
+        d = r.doc;
+      }
+      if (a.shadows !== undefined) {
+        const type = isObj(a.shadows) ? a.shadows.type : a.shadows;
+        if (type !== null && !SCENE_SHADOW_TYPES.includes(type as never)) return fail(`"shadows" must be { type: ${SCENE_SHADOW_TYPES.join(" | ")} } (or the type alone), or null.`);
+        const world = { ...(isObj(d.world) ? d.world : {}) };
+        if (type === null) delete world.shadows; else world.shadows = { type: type as never };
+        d = { ...d, world };
+      }
       // Scene Phase 1 (#350): the look — each replaces the whole entry; null removes it.
       for (const key of ["post", "fog", "sky", "environment", "export"] as const) {
         const v = a[key];
@@ -383,6 +403,11 @@ export function applySceneTool(name: SceneEditTool, doc: SceneDoc, a: Record<str
       if (a.shadow !== undefined) {
         if (a.shadow !== null && typeof a.shadow !== "boolean" && !isObj(a.shadow)) return fail('"shadow" must be true, false, { mapSize, bias, normalBias, radius, area } or null.');
         patch.shadow = a.shadow === null || a.shadow === false ? undefined : a.shadow as SceneLight["shadow"];
+      }
+      // Scene Phase 10 (#365): a lamp's halo.
+      if (a.halo !== undefined) {
+        if (a.halo !== null && typeof a.halo !== "boolean" && !isObj(a.halo)) return fail('"halo" must be true, false, { size, strength } or null (point lights).');
+        patch.halo = a.halo === null ? undefined : a.halo as SceneLight["halo"];
       }
       d = updateSceneLight(d, i, patch);
       return done(doc, d, { lightIndex: i, light: sceneLights(d).lights[i] }, [`world.lights[${i}]`]);
