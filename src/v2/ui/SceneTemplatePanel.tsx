@@ -20,7 +20,7 @@ type Edit = (label: string, fn: (d: SceneDoc) => { doc: SceneDoc; note?: string 
 const dataUrlBlob = (u: string) => { const mime = /^data:([^;,]*)/.exec(u)?.[1] || "application/octet-stream"; const bin = atob(u.slice(u.indexOf(",") + 1)); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return new Blob([b], { type: mime }); };
 const LABEL: Record<string, string> = { "": "—" };
 
-export function SceneTemplateSection({ doc, edit, host, all }: { doc: SceneDoc; edit: Edit; host?: SceneLibraryHost; all: boolean }) {
+export function SceneTemplateSection({ doc, edit, host, all, sample = false }: { doc: SceneDoc; edit: Edit; host?: SceneLibraryHost; all: boolean; /** P103: the untouched sample scene: replaced without asking. */ sample?: boolean }) {
   const lib = host?.project.sceneLibrary;
   const list = useMemo(() => sceneTemplateList(lib), [lib]);
   const [tpl, setTpl] = useState(list[0].id);
@@ -89,7 +89,7 @@ export function SceneTemplateSection({ doc, edit, host, all }: { doc: SceneDoc; 
     <label className="v2-sed-field"><span>Blocking (optional)</span>
       <textarea aria-label="Template blocking" rows={2} placeholder="Hero walks to the lantern and waves." value={blocking} onChange={(e) => setBlocking(e.target.value)} />
     </label>
-    <button type="button" className="v2-btn primary" data-testid="scene-template-start" onClick={() => (doc.objects.length ? setAsking(true) : start())}><Ic g="scene" size={16} /> Start from template</button>
+    <button type="button" className="v2-btn primary" data-testid="scene-template-start" onClick={() => (doc.objects.length && !sample ? setAsking(true) : start())}><Ic g="scene" size={16} /> Start from template</button>
     {host && (saveName === undefined
       ? <button type="button" className="v2-btn" data-testid="scene-template-save" onClick={() => setSaveName(doc.name ?? "")}><Ic g="⇪" size={16} /> Save as template…</button>
       : <span className="v2-sed-row">

@@ -11,6 +11,8 @@ import { ASSET_MIME, hasFiles, setDragItem } from "./dnd";
 export const BROWSER_TABS = [
   { id: "video", label: "Video", icon: "▭" },
   { id: "photo", label: "Photo", icon: "image" },
+  // P103: 3D scenes have their own tab (they were under Code).
+  { id: "scene", label: "3D", icon: "scene" },
   { id: "code", label: "Code", icon: "</>" },
   { id: "stickers", label: "Stickers", icon: "sticker" },
   { id: "audio", label: "Audio", icon: "♫" },
@@ -123,12 +125,17 @@ export function AssetBrowser({ project, thumbs, busy, tab, onTab, ...a }: Browse
           <div className="v2-codeactions">
             <button className="v2-btn" title="Upload an .html, .htm or .dionysus-html.zip clip" onClick={() => a.onImport(HTML_IMPORT_ACCEPT)}><Ic g="⇪" size={16} /> Upload</button>
             <button className="v2-btn primary" title="Write a new canvas clip in the Code Editor" onClick={a.onCreateCode}><Ic g="＋" size={16} /> Create</button>
-            {a.onCreateScene && <button className="v2-btn" title="Add a 3D scene clip at the playhead: objects, camera and timed events as JSON, rendered with three.js" onClick={a.onCreateScene}><Ic g="scene" size={16} /> 3D scene</button>}
           </div>
           {busy > 0 && <p className="v2-hint" role="status">Importing {busy}…</p>}
           {of("html").length ? assetGrid(of("html"), { icon: "</>", title: "Code clips", body: "", cta: "" }) : <p className="v2-abnote">No code clips yet. Create one (a canvas script with params), or upload an .html clip.</p>}
           <p className="v2-abnote">Code clips draw on a canvas from JavaScript; select one on the timeline and choose Edit code in the inspector.</p>
-          {of("scene").length > 0 && <><div className="v2-abhead"><strong>3D scenes</strong></div>{assetGrid(of("scene"), { icon: "scene", title: "3D scenes", body: "", cta: "" })}</>}
+        </>}
+        {tab === "scene" && <>
+          <div className="v2-abhead"><strong>3D scenes</strong></div>
+          {a.onCreateScene && <button className="v2-btn primary v2-wide" data-testid="new-scene" title="Add a 3D scene at the playhead and open the scene editor" onClick={a.onCreateScene}><Ic g="＋" size={16} /> New 3D scene</button>}
+          <p className="v2-abnote">Make an animated 3D shot with characters, a place and a camera — no 3D skills needed. The scene editor opens with three steps: choose a place, pick a style, film a shot.</p>
+          {of("scene").length > 0 ? assetGrid(of("scene"), { icon: "scene", title: "3D scenes", body: "", cta: "" }) : <p className="v2-abnote">No 3D scenes in this project yet.</p>}
+          <p className="v2-abnote">Double-click a 3D scene on the timeline to open it in the scene editor.</p>
         </>}
         {tab === "audio" && <>
           <div className="v2-abhead"><strong>Music & sounds</strong></div>

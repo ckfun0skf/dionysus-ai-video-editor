@@ -147,7 +147,7 @@ describe("P102 scene workspace: Back with unsaved changes", () => {
   it("asks to save (new version or replace), discard or keep editing; saving goes back with a toast", async () => {
     const t = await sceneApp();
     await t.openByDoubleClick();
-    await t.click(t.button(/^Add object$/));
+    await t.click(t.button(/^Add$/));
     await t.click([...t.el.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent?.trim() === "Box"));
     expect(t.q(".v2-sed-ver")!.textContent).toMatch(/edited/);
     await t.click(t.button(/^Back to the timeline$/));

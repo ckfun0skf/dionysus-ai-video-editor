@@ -8,7 +8,7 @@ import { stickers, stickerUrl, type Sticker } from "./libraryItems";
 
 export type Picked = { files: File[]; stickers: Sticker[]; assets?: string[] };
 /** V2-ADD-MEDIA-TABS: what the main/overlay [+] adds; "audio" is the Add audio picker's only tab. */
-export type PickerTab = "video" | "photo" | "code" | "stickers" | "audio" | "fromVideo" | "plugins";
+export type PickerTab = "video" | "photo" | "scene" | "code" | "stickers" | "audio" | "fromVideo" | "plugins";
 type Kind = "video" | "image" | "html" | "audio" | "scene";
 /** A media asset already imported into this project (blob persists in IndexedDB), for re-adding without re-upload. */
 export type ProjectMedia = { id: string; name: string; kind: Kind; thumb?: string; durationTicks?: number; createdAt: string; width?: number; height?: number };
@@ -16,6 +16,8 @@ export type ProjectMedia = { id: string; name: string; kind: Kind; thumb?: strin
 const TAB: Record<PickerTab, { label: string; icon: string; kind?: Kind; accept?: string; upload?: string; empty?: string }> = {
   video: { label: "Video", icon: "▭", kind: "video", accept: "video/*", upload: "Videos from this device", empty: "No videos in this project yet." },
   photo: { label: "Photo", icon: "image", kind: "image", accept: "image/*", upload: "Photos from this device", empty: "No photos in this project yet." },
+  /** P103: 3D scenes have their own tab (they are not code): New 3D scene and the project's scenes. */
+  scene: { label: "3D", icon: "scene", kind: "scene", empty: "No 3D scenes in this project yet." },
   code: { label: "Code", icon: "</>", kind: "html", accept: HTML_IMPORT_ACCEPT, upload: ".html or .dionysus-html.zip", empty: "No code clips yet. Create one, or upload an .html clip." },
   stickers: { label: "Sticker", icon: "sticker" },
   audio: { label: "Audio", icon: "♫", kind: "audio", accept: "audio/*", upload: "Music or sounds from this device", empty: "No audio in this project yet." },
@@ -59,7 +61,7 @@ export function MediaPicker({ title, onAdd, onClose, media = [], only, initialTa
   /** P86: the Plugins tab's body; `done` closes the picker. The tab shows when this is given. */ pluginsTab?: (done: () => void) => React.ReactNode;
 }) {
   const [preview, setPreview] = useState<ProjectMedia>();
-  const tabs: PickerTab[] = only === "audio" ? (onAddFromVideo ? ["audio", "fromVideo"] : ["audio"]) : ["video", "photo", "code", "stickers", ...(pluginsTab ? ["plugins" as const] : [])];
+  const tabs: PickerTab[] = only === "audio" ? (onAddFromVideo ? ["audio", "fromVideo"] : ["audio"]) : ["video", "photo", ...(onCreateScene ? ["scene" as const] : []), "code", "stickers", ...(pluginsTab ? ["plugins" as const] : [])];
   const [tab, setTab] = useState<PickerTab>(initialTab && tabs.includes(initialTab) ? initialTab : tabs[0]);
   const recent = useMemo(() => [...media].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [media]);
   const [files, setFiles] = useState<File[]>([]);
@@ -99,8 +101,8 @@ export function MediaPicker({ title, onAdd, onClose, media = [], only, initialTa
     setPicked((s) => { const n = new Set(s); fs.forEach((f, i) => n.add(key(f, base + i))); return n; });
   };
   const newFiles = kind ? files.map((f, i) => ({ f, i })).filter(({ f }) => (fileKind(f) ?? (kind === "html" ? "html" : undefined)) === kind) : [];
-  // P75: the Code tab also lists the project's 3D scenes.
-  const mine = kind ? recent.filter((m) => m.kind === kind || (kind === "html" && m.kind === "scene")) : [];
+  // P103: the project's 3D scenes are on the 3D tab (P75 listed them under Code).
+  const mine = kind ? recent.filter((m) => m.kind === kind) : [];
   const tile = (m: ProjectMedia) => { const k = `a:${m.id}`; return (
     <div key={k} className="v2-pick-cell">
     <button className={`v2-pick-tile is-asset kind-${m.kind} ${picked.has(k) ? "is-on" : ""}`} aria-pressed={picked.has(k)} title={m.name} aria-label={m.name} onClick={() => toggle(k)}>
@@ -134,20 +136,20 @@ export function MediaPicker({ title, onAdd, onClose, media = [], only, initialTa
         {kind ? (
           <>
             <div className="v2-pick-actions">
-              <button className="v2-pick-action" onClick={() => input.current?.click()}>
+              {spec.accept && <button className="v2-pick-action" onClick={() => input.current?.click()}>
                 <span className="v2-pick-action-ic"><Ic g="⇪" size={22} /></span>
                 <span><b>Upload</b><small>{spec.upload}</small></span>
-              </button>
+              </button>}
               {tab === "code" && onCreateCode && (
                 <button className="v2-pick-action is-create" onClick={onCreateCode}>
                   <span className="v2-pick-action-ic"><Ic g="＋" size={22} /></span>
                   <span><b>Create</b><small>Write a canvas clip in the Code Editor</small></span>
                 </button>
               )}
-              {tab === "code" && onCreateScene && (
-                <button className="v2-pick-action is-create" onClick={onCreateScene}>
+              {tab === "scene" && onCreateScene && (
+                <button className="v2-pick-action is-create" data-testid="picker-new-scene" onClick={onCreateScene}>
                   <span className="v2-pick-action-ic"><Ic g="scene" size={22} /></span>
-                  <span><b>3D scene</b><small>Objects, camera and timed events, rendered with three.js</small></span>
+                  <span><b>New 3D scene</b><small>Characters, a place and a camera — no 3D skills needed. Opens the scene editor.</small></span>
                 </button>
               )}
               {tab === "audio" && onCreateAudio && (

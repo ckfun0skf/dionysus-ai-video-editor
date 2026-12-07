@@ -2143,3 +2143,37 @@ select.v2-tp-field { -webkit-appearance: none; appearance: none; padding-right: 
 .v2-scene-editor.is-workspace .v2-sed-body.is-tracks { flex: 1 1 42%; display: block; min-height: 120px; }
 .v2-scene-editor.is-workspace .v2-sed-body.is-tracks > .v2-sed-tracks { height: 100%; }
 .v2-scene-editor.is-workspace.is-phone > .v2-sed-stage { flex: none; height: 32dvh; }
+
+/* P103: the scene panel's pages (desktop tabs), the Start steps and the Style cards. */
+.v2-sed-panel.has-tabs { padding-top: 0; }
+.v2-sed-tabs { position: sticky; top: 0; z-index: 2; display: flex; gap: 2px; margin: 0 -12px 8px; padding: 6px 8px; overflow-x: auto; background: var(--panel); border-bottom: 1px solid var(--line); scrollbar-width: none; }
+.v2-app .v2-sed-tabs button { flex: 1 0 auto; display: inline-flex; flex-direction: column; align-items: center; gap: 2px; min-width: 40px; min-height: 48px; padding: 4px 3px; border: none; border-radius: 8px; background: none; color: var(--muted); font-size: 11px; }
+.v2-app .v2-sed-tabs button:hover { color: var(--text); background: #ffffff0d; }
+.v2-app .v2-sed-tabs button.is-on { color: var(--accent); background: #5ad1c81a; }
+.v2-app .v2-scene-editor button.v2-btn.v2-sed-up { margin: 8px 0 4px; color: var(--muted); }
+.v2-sed-steps { list-style: none; margin: 8px 0 16px; padding: 0; display: grid; gap: 8px; }
+.v2-sed-steps li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #ffffff06; }
+.v2-sed-steps li.is-done { border-color: #5ad1c855; }
+.v2-sed-stepno { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #ffffff14; font-weight: 600; font-size: 13px; }
+.v2-sed-steps li.is-done .v2-sed-stepno { background: var(--accent); color: #111; }
+.v2-sed-steptext { display: grid; gap: 2px; min-width: 0; }
+.v2-sed-steptext b { font-size: 14px; }
+.v2-sed-steptext small { color: var(--muted); font-size: 12px; line-height: 1.35; }
+.v2-sed-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin: 6px 0; }
+.v2-app .v2-sed-cards button.v2-sed-card { display: grid; gap: 6px; padding: 6px; min-height: 44px; border: 2px solid var(--line); border-radius: 10px; background: #ffffff06; text-align: center; font-size: 12px; }
+.v2-app .v2-sed-cards button.v2-sed-card.is-on { border-color: var(--accent); color: var(--accent); }
+.v2-sed-swatch { display: block; height: 44px; border-radius: 6px; background: linear-gradient(135deg, #5b5f6b, #a7abb5); }
+.v2-sed-card.style-anime .v2-sed-swatch { background: linear-gradient(135deg, #7fd7ff 0 45%, #ffd6e7 45% 70%, #2b2433 70% 74%, #fff3b0 74%); }
+.v2-sed-card.style-painterly .v2-sed-swatch { background: radial-gradient(circle at 30% 30%, #e9f2c7, transparent 45%), linear-gradient(160deg, #8fbf7a, #5b86b8); }
+.v2-sed-card.style-arcane .v2-sed-swatch { background: linear-gradient(135deg, #2a1b3d, #7b3f8f 50%, #f2a65a); }
+.v2-sed-card.style-storybook .v2-sed-swatch { background: radial-gradient(circle at 70% 30%, #fff6dc, transparent 40%), linear-gradient(160deg, #f6d6a8, #d99a8e 60%, #8fb4a0); }
+.v2-sed-card.style-diorama .v2-sed-swatch { background: linear-gradient(180deg, #b9d9f2 0 35%, #7fbf6a 35% 70%, #a07850 70%); filter: saturate(1.2); }
+.v2-sed-chiprow { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.v2-sed-more { position: sticky; left: 0; z-index: 2; display: flex; padding: 6px 8px; background: var(--panel); }
+.v2-app .v2-scene-editor .v2-sed-more button.v2-btn { min-height: 36px; font-size: 12px; color: var(--muted); }
+.v2-app .v2-sed-tabs { gap: 0; }
+.v2-sed-addmenu button > span { display: grid; gap: 1px; }
+.v2-sed-addmenu button small { color: var(--muted); font-size: 11px; }
+.v2-scene-editor.is-workspace .v2-sed-addmenu { max-height: 62vh; overflow: auto; }
+.v2-scene-editor.is-workspace.is-desk .v2-sed-addmenu { top: auto; bottom: calc(100% + 4px); min-width: 260px; }
+.v2-app .v2-sed-stagehint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 7; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border: 1px solid #ffffff30; border-radius: 20px; background: #000000b0; color: #fff; font-size: 13px; }
