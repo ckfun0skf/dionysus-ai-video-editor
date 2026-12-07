@@ -42,7 +42,7 @@ The "before" build is `main` at the start of the review, without the P102 worksp
 | 13 | Both | Back or Close with unsaved work only offered **Discard**. Saving meant cancelling, pressing Save and answering a second dialog. *Fixed by P102.* | too many steps |
 | 14 | Phone | Opening the editor for a new scene placed after another clip showed the playhead **outside** the scene ("-5.00s"), so the preview showed nothing of it. | bug |
 | 15 | Desktop | The shot strip above the scene tracks drew white bars with white (invisible) camera names. The Place / Film text boxes used the browser's default monospace font and white background. | visual bugs |
-| 16 | Both (P102 workspace) | The workspace preview stayed black, because the player was pointed at the canvas before the lazily loaded editor mounted it. | bug |
+| 16 | Both (P102 workspace) | The workspace preview stayed black, because the player was pointed at the canvas before the lazily loaded editor mounted it. *Found here, fixed in #372.* | bug |
 
 Touch targets were already fine: no button in the phone editor measured under 40 px.
 
@@ -80,8 +80,9 @@ Touch targets were already fine: no button in the phone editor measured under 40
   the Shot view, a **Move it in Arrange** button appears on the stage.
 - **Back with unsaved work** (finding 13). Back asks: *Save as new version*, *Replace current*, *Discard changes* or
   *Keep editing*. This came with P102.
-- **Bug fixes** (findings 14–16). Opening the editor moves the playhead into the clip. The shot strip and the text boxes
-  are styled like the rest. The workspace binds the player to its canvas whenever the canvas mounts.
+- **Bug fixes** (findings 14–16). Opening the editor moves the playhead into the clip, and the workspace binds the
+  player to its canvas whenever the canvas mounts (both host fixes landed in #372). The shot strip and the text boxes
+  are styled like the rest.
 
 **Nothing was removed.** Every section is still reachable from a tab, a phone tool or **+ N more**. `initialTab: "all"`
 (the default outside the workspace) still renders the full single-column form.
