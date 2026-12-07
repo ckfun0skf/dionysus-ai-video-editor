@@ -233,7 +233,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
   const [pluginInfo, setPluginInfo] = useState(false);
   const [pluginParams, setPluginParams] = useState(false);
   /** P76: the placement whose scene editor is open (desktop: in place of the timeline; phone: full screen). */
-  /** P102: the clip whose type's own editor (workspace) fills the window, if any. */
+  /** P103: the clip whose type's own editor (workspace) fills the window, if any. */
   const [wsClip, setWsClip] = useState<string>();
   /** V2-TL-TRANS: incoming clip of the cut whose transition picker sheet is open (mobile). */
   const [transFor, setTransFor] = useState<string>();
@@ -283,17 +283,17 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
   const fileRef = useRef<HTMLInputElement>(null);
   const comp = project.compositions[project.rootCompositionId];
   const selected = selectedId ? findPlacement(comp, selectedId) : undefined;
-  // P102: the clip open in its type's own editor; the editor closes when the clip goes away (an undo, a delete).
+  // P103: the clip open in its type's own editor; the editor closes when the clip goes away (an undo, a delete).
   const wsPl = wsClip ? findPlacement(comp, wsClip)?.placement : undefined;
   const wsDef = wsPl ? clipWorkspace(wsPl) : undefined;
   useEffect(() => { if (wsClip && !wsDef) setWsClip(undefined); }, [wsClip, wsDef]);
-  // P102: the workspace edits the clip at the playhead: when it opens with the playhead outside the clip, go to its start.
+  // P103: the workspace edits the clip at the playhead: when it opens with the playhead outside the clip, go to its start.
   useEffect(() => {
     if (!wsPl) return;
     const t = player.time;
     if (t < wsPl.startTicks || t >= wsPl.startTicks + wsPl.durationTicks) { player.pause(); player.seek(wsPl.startTicks); }
   }, [wsPl?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  /** P102: open a clip in its type's own editor (only types that declare `workspace`); the clip stays selected. */
+  /** P103: open a clip in its type's own editor (only types that declare `workspace`); the clip stays selected. */
   const openWorkspace = (id: string) => {
     const f = findPlacement(comp, id);
     if (!f || !clipWorkspace(f.placement)) return;
@@ -479,7 +479,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
   }, []);
   const fsActive = fs || docFs;
   useEffect(() => { player.canvas = canvasRef.current ?? undefined; player.draw(); }, [player, mobile, wsClip]);
-  // P102: the workspace mounts its preview canvas later (after its module and its data have loaded): point the player at
+  // P103: the workspace mounts its preview canvas later (after its module and its data have loaded): point the player at
   // it whenever it mounts.
   const wsCanvasRef = useCallback((c: HTMLCanvasElement | null) => {
     (canvasRef as { current: HTMLCanvasElement | null }).current = c;
@@ -1418,7 +1418,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
   );
   const canvasSize = previewCanvasSize(project.settings);
   useEffect(() => { player.draw(); }, [player, canvasSize.width, canvasSize.height, project.settings.background]);
-  // P102: a clip type's own editor fills the window: the host keeps only the program preview (a bare canvas, no
+  // P103: a clip type's own editor fills the window: the host keeps only the program preview (a bare canvas, no
   // transform handles or transport) for the workspace to place, plus toasts.
   if (wsPl && wsDef) {
     const wsPreview = <div className="v2-canvas-wrap v2-ws-canvas">{mediaLoading && <div className="v2-buffering" role="status" aria-live="polite" data-testid="preview-loading"><span className="v2-buffering-spin" aria-hidden="true" />Loading…</div>}<canvas ref={wsCanvasRef} width={canvasSize.width} height={canvasSize.height} /></div>;

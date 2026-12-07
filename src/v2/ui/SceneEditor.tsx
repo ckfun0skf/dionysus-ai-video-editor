@@ -72,12 +72,12 @@ export interface SceneEditorProps {
   /** P81a (desktop): the program preview's box; the Edit view is drawn over it (else inside the editor). */
   viewHost?: () => HTMLElement | null | undefined;
   /**
-   * P102 (workspace): the program preview, placed by the editor as its stage (the Edit view goes over it). With it the
+   * P103 (workspace): the program preview, placed by the editor as its stage (the Edit view goes over it). With it the
    * editor is the whole window (desktop: stage and properties side by side, the scene timeline below; phone: stage on
    * top) and its close button is "Back to the timeline"; without it the editor is a panel / sheet as before.
    */
   preview?: ReactNode;
-  /** P102: the host's toast. */
+  /** P103: the host's toast. */
   onToast?: (message: string) => void;
 }
 
@@ -118,13 +118,13 @@ interface Draft { doc: SceneDoc; index: number; edge: RetimeEdge; at: number; du
  * clock. Dropping a block on another object's track gives the event to that object when it has the same call. The
  * ruler scrubs the playhead (the main player follows). Arrow keys nudge the focused block or handle by a frame.
  *
- * P102: opened from the app it is the scene type's workspace (ui/SceneWorkspace.tsx): the whole window, the program
+ * P103: opened from the app it is the scene type's workspace (ui/SceneWorkspace.tsx): the whole window, the program
  * preview as its stage (Edit view over it), and Back to the timeline asks to save, discard or keep editing.
  */
 export function SceneEditor(props: SceneEditorProps) {
   const { engine, project, placement, blobs, mobile, time, playing, onSeek, onTogglePlay, onClose, onPrime, onPreview, mirror } = props;
   const drafts = props.drafts ?? sceneDrafts();
-  /** P102: open as the clip type's workspace (the whole window, the preview as its stage). */
+  /** P103: open as the clip type's workspace (the whole window, the preview as its stage). */
   const ws = props.preview !== undefined;
   const version = versionOfPlacement(project, placement);
   const blobKey = version?.media.blobKey;
@@ -325,7 +325,7 @@ export function SceneEditor(props: SceneEditorProps) {
     finally { setBusy(false); }
   };
   /**
-   * Close (X, Cancel, Esc): asks first when there are unsaved changes. P102 (workspace): Back to the timeline offers to
+   * Close (X, Cancel, Esc): asks first when there are unsaved changes. P103 (workspace): Back to the timeline offers to
    * save them (as a new version, or replacing the current one), to discard them, or to keep editing.
    */
   const requestClose = () => { if (drag.current) return; if (dirty) setDialog(ws ? "leave" : "discard"); else onClose(); };

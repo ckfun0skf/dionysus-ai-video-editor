@@ -220,7 +220,7 @@ export interface ClipInstance<Data = unknown> {
 // assetPreviews. Inspector/toolbar fields (P70): inspectorIcon, inspectorTitle, inspectorTabs, inspectorActions,
 // toolbar, toolbarMain, extraTools, editor, speed, volume, timeTools, inOutFrames, linkedAudio, transformInAudioTab;
 // they name host-owned tabs/tools/actions instead of the inspectorTabs()/toolbarActions() functions sketched below.
-// P102: `workspace` ({ label, title?, icon?, load }) gives the type its own full editor (§10).
+// P103: `workspace` ({ label, title?, icon?, load }) gives the type its own full editor (§10).
 export interface ClipTypeUi {
   id: string;
   icon: string;                            // key into ui/Icon.tsx ICONS (monochrome lucide line icons)
@@ -791,12 +791,12 @@ on 2026-11-19 by decisions 10–17.
    may they add inspector UI (sandboxed iframe panels) and agent tools?
 8. **Phase 1 order and size:** eight PRs as listed, merged one at a time — or fewer, larger PRs?
 
-## 10. A clip type's own editor (workspace, P102)
+## 10. A clip type's own editor (workspace, P103)
 
 Some clip types are a world of their own: a 3D scene has characters, cameras, lights, a style and its own timeline of
 events, none of which is a video-editor concept. Editing such a clip inside the video editor (asset browser with its
 Code tab, inspector tabs such as Chroma key, the timeline toolbar, the transport) buries its tools under ones that do
-not apply. Since P102 a type can declare **its own editor**, a *workspace*, in its `ui.tsx`:
+not apply. Since P103 a type can declare **its own editor**, a *workspace*, in its `ui.tsx`:
 
 ```ts
 // src/v2/clipTypes/scene/ui.tsx

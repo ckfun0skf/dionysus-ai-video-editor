@@ -86,7 +86,7 @@ describe("P75 scene models in the UI", () => {
     expect(clips(e.getState().project).map((c) => c.volume)).toEqual([undefined, undefined]);
   });
 
-  it("existing types keep volume 1 when added; the phone toolbar starts with the scene editor (P102: its workspace)", () => {
+  it("existing types keep volume 1 when added; the phone toolbar starts with the scene editor (P103: its workspace)", () => {
     for (const kind of ["video", "image", "audio", "html"] as const) {
       const a = { id: `a-${kind}`, kind, name: kind, versions: [{ id: "v", createdAt: "", media: { blobKey: "k", mime: "x" }, provenance: { source: "import" as const, inputs: [] } }] };
       expect(placementForAsset(a, a.versions[0], 0).volume).toBe(1);

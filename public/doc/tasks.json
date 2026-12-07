@@ -3512,7 +3512,7 @@
           "progress": 90
         },
         {
-          "id": "P102-CLIP-WORKSPACE",
+          "id": "P103-CLIP-WORKSPACE",
           "title": "Clip type workspaces: a clip type can declare its own full editor (ClipTypeUi.workspace { label, title, icon, load }); opening such a clip (double-click on the timeline, the context menu, the inspector header button, the first phone clip tool) shows that editor alone in place of the video editor — no app header, asset browser with its Code panels, inspector, timeline or transport — with the program preview as its stage and Back to the timeline (asking to save as a new version, replace, discard or keep editing when there are unsaved changes). The host (ui/ClipWorkspaceHost.tsx) loads the editor lazily, turns the app's shortcuts off while it is open, closes it when the clip goes away and shows a Back screen if it fails to load. The 3D scene clip is the first type with a workspace (ui/SceneWorkspace.tsx); other types are unchanged. Docs: CLIP_PLUGIN_ARCHITECTURE.md §10, ADDING_CLIP_TYPES.md step 4. Tests: ui/clipWorkspace.test.tsx.",
           "status": "in_progress",
           "progress": 90

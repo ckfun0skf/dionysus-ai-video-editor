@@ -2128,7 +2128,7 @@ select.v2-tp-field { -webkit-appearance: none; appearance: none; padding-right: 
 .v2-track-title:hover { border-color: transparent; }
 
 
-/* P102: a clip type's own editor (workspace) fills the window; the host keeps only the program preview for it. */
+/* P103: a clip type's own editor (workspace) fills the window; the host keeps only the program preview for it. */
 .v2-app.is-workspace > .v2-scene-editor, .v2-app.is-workspace > .v2-workspace-shell { flex: 1; min-height: 0; }
 .v2-workspace-shell { display: flex; flex-direction: column; background: var(--panel); }
 .v2-workspace-head { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 8px; border-bottom: 1px solid var(--line); }
