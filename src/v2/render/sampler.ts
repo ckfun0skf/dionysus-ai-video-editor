@@ -6,12 +6,26 @@
  */
 import { midiOf, paramValue, type AudioClip, type ClipTrack } from "../domain/audioClip";
 import { parseSamplerManifest, pickZone, samplerPack, velocityGain, type SamplerManifest, type SamplerZone } from "../domain/samplerPacks";
+import { isUserPackRef, resolveSamplerRef, type ProjectSamplerPack, type SamplerPackStore } from "../domain/samplerUserPacks";
 
 /** A decoded recording ready to play: `offset` skips leading silence (decoder padding), `loop` is in buffer seconds. */
 export interface LoadedZone { zone: SamplerZone; buffer: AudioBuffer; offset: number; loop?: [number, number] }
 export interface LoadedPack { manifest: SamplerManifest; zones: Map<number, LoadedZone> }
-/** Everything a clip's sampler tracks need, by pack id. */
+/** Everything a clip's sampler tracks need, by pack key (trackPackKey). */
 export type SampleBank = Map<string, LoadedPack>;
+
+/**
+ * #347: where project packs come from: the open project's `samplerPacks` and its blob store. The app registers one
+ * (setUserPackSource) so every render (Audio editor preview, saving a clip, agent tools) plays the same recordings.
+ */
+export interface UserPackSource {
+  packs(): SamplerPackStore | undefined;
+  blob(key: string): Promise<Blob | undefined>;
+}
+let defaultUserPacks: UserPackSource | undefined;
+/** The app's project pack source (undefined: project packs play their fallback). */
+export function setUserPackSource(s: UserPackSource | undefined) { defaultUserPacks = s; }
+export const userPackSource = () => defaultUserPacks;
 
 export interface SampleLoader {
   /** Base URL of the samples folder (default: `<app base>/samples/`). */
@@ -19,6 +33,8 @@ export interface SampleLoader {
   fetch?: (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; arrayBuffer(): Promise<ArrayBuffer> }>;
   /** Decode compressed audio at a sample rate (default: an OfflineAudioContext's decodeAudioData). */
   decode?: (data: ArrayBuffer, sampleRate: number) => Promise<AudioBuffer>;
+  /** #347: project packs (default: the source the app registered with setUserPackSource). */
+  userPacks?: UserPackSource;
 }
 
 /** URL of the built-in samples folder, relative to the app's base (import.meta.env.BASE_URL under Vite). */
@@ -103,29 +119,54 @@ function loadManifest(id: string, base: string, f: NonNullable<SampleLoader["fet
   return p;
 }
 
-/** Which zones (by pack) a clip's unmuted sampler notes play. */
-export function neededZones(c: AudioClip, manifestOf: (id: string) => SamplerManifest): Map<string, Set<number>> {
+/**
+ * The bank key of a sampler track: its "sampler" ref, plus the fallback for a project pack (two tracks naming the same
+ * missing pack with different fallbacks play different packs).
+ */
+export const trackPackKey = (t: Pick<ClipTrack, "sampler" | "samplerFallback">) => (isUserPackRef(t.sampler) ? `${t.sampler}|${t.samplerFallback ?? ""}` : t.sampler ?? "");
+
+/** Which zones (by pack key) a clip's unmuted sampler notes play. */
+export function neededZones(c: AudioClip, manifestOf: (key: string) => SamplerManifest): Map<string, Set<number>> {
   const need = new Map<string, Set<number>>();
   for (const t of c.tracks) {
     if (t.mute || t.instrument !== "sampler" || !t.sampler) continue;
-    const m = manifestOf(t.sampler);
-    const set = need.get(t.sampler) ?? new Set<number>();
+    const key = trackPackKey(t);
+    const m = manifestOf(key);
+    const set = need.get(key) ?? new Set<number>();
     for (const n of t.notes ?? []) { const midi = midiOf(n.pitch); if (midi !== undefined) { const i = pickZone(m, midi, n.vel ?? 0.8); if (i >= 0) set.add(i); } }
-    need.set(t.sampler, set);
+    need.set(key, set);
   }
   return need;
 }
 
-const packIds = (c: AudioClip) => [...new Set(c.tracks.filter((t) => !t.mute && t.instrument === "sampler" && t.sampler).map((t) => t.sampler!))];
+/** What plays for a pack key: a built-in pack (by id; also a missing project pack's fallback) or a project pack. */
+interface PackSpec { label: string; builtin?: string; pack?: ProjectSamplerPack }
+function packSpecs(c: AudioClip, store: SamplerPackStore | undefined): Map<string, PackSpec> {
+  const out = new Map<string, PackSpec>();
+  for (const t of c.tracks) {
+    if (t.mute || t.instrument !== "sampler" || !t.sampler) continue;
+    const key = trackPackKey(t);
+    if (out.has(key)) continue;
+    const r = resolveSamplerRef(t.sampler, store, t.samplerFallback);
+    out.set(key, r.source === "project" ? { label: r.name, pack: r.pack } : { label: r.name, builtin: r.id });
+  }
+  return out;
+}
+const userZoneKey = (blobKey: string, sr: number) => `blob:${blobKey}@${sr}`;
+
 /** Whether a clip plays sampled instruments. */
-export const clipUsesSamples = (c: AudioClip) => packIds(c).length > 0;
+export const clipUsesSamples = (c: AudioClip) => c.tracks.some((t) => !t.mute && t.instrument === "sampler" && !!t.sampler);
 /** Whether every recording a clip needs is already loaded (the editor shows "Loading instruments…" otherwise). */
-export function clipSamplesReady(c: AudioClip, sampleRate: number, base = samplesBaseUrl()): boolean {
-  const ids = packIds(c);
-  if (!ids.length) return true;
-  if (!ids.every((id) => loadedManifests.has(manifestUrl(id, base)))) return false;
-  const need = neededZones(c, (id) => loadedManifests.get(manifestUrl(id, base))!);
-  return [...need.entries()].every(([id, set]) => [...set].every((i) => loadedZones.has(zoneKey(id, loadedManifests.get(manifestUrl(id, base))!.zones[i].file, base, sampleRate))));
+export function clipSamplesReady(c: AudioClip, sampleRate: number, base = samplesBaseUrl(), userPacks = defaultUserPacks): boolean {
+  const specs = packSpecs(c, userPacks?.packs());
+  if (!specs.size) return true;
+  const manifestOf = (key: string) => { const s = specs.get(key)!; return s.pack ? s.pack.manifest : loadedManifests.get(manifestUrl(s.builtin!, base)); };
+  if (![...specs.keys()].every((k) => manifestOf(k))) return false;
+  const need = neededZones(c, (k) => manifestOf(k)!);
+  return [...need.entries()].every(([key, set]) => [...set].every((i) => {
+    const s = specs.get(key)!, file = manifestOf(key)!.zones[i].file;
+    return loadedZones.has(s.pack ? userZoneKey(s.pack.files[file]?.blobKey ?? "", sampleRate) : zoneKey(s.builtin!, file, base, sampleRate));
+  }));
 }
 
 /**
@@ -134,37 +175,50 @@ export function clipSamplesReady(c: AudioClip, sampleRate: number, base = sample
  */
 export async function loadClipSamples(c: AudioClip, sampleRate: number, loader: SampleLoader = {}): Promise<SampleBank> {
   const bank: SampleBank = new Map();
-  const ids = packIds(c);
-  if (!ids.length) return bank;
+  const userPacks = loader.userPacks ?? defaultUserPacks;
+  const specs = packSpecs(c, userPacks?.packs());
+  if (!specs.size) return bank;
   const base = loader.base ?? samplesBaseUrl(), f = loader.fetch ?? defaultFetch, decode = loader.decode ?? defaultDecode;
-  const label = (id: string) => samplerPack(id)?.name ?? id;
+  const label = (key: string) => { const s = specs.get(key)!; return s.pack ? s.label : samplerPack(s.builtin)?.name ?? s.builtin!; };
   const mans = new Map<string, SamplerManifest>();
-  await Promise.all(ids.map(async (id) => {
-    try { mans.set(id, await loadManifest(id, base, f)); } catch (e) { throw new Error(`Couldn't load the "${label(id)}" instrument (${e instanceof Error ? e.message : String(e)}).`); }
+  await Promise.all([...specs.entries()].map(async ([key, s]) => {
+    if (s.pack) { mans.set(key, s.pack.manifest); return; }
+    try { mans.set(key, await loadManifest(s.builtin!, base, f)); } catch (e) { throw new Error(`Couldn't load the "${label(key)}" instrument (${e instanceof Error ? e.message : String(e)}).`); }
   }));
-  const need = neededZones(c, (id) => mans.get(id)!);
+  const need = neededZones(c, (key) => mans.get(key)!);
   const makeBuffer = (ch: number, len: number, sr: number) => decodeContextOr(sr).createBuffer(ch, len, sr);
-  await Promise.all([...need.entries()].map(async ([id, set]) => {
-    const m = mans.get(id)!;
+  await Promise.all([...need.entries()].map(async ([packKey, set]) => {
+    const m = mans.get(packKey)!, s = specs.get(packKey)!;
     const pack: LoadedPack = { manifest: m, zones: new Map() };
-    bank.set(id, pack);
+    bank.set(packKey, pack);
     await Promise.all([...set].map(async (i) => {
       const zone = m.zones[i];
-      const url = new URL(`${id}/${zone.file}`, base).href;
-      const key = zoneKey(id, zone.file, base, sampleRate);
+      const stored = s.pack?.files[zone.file];
+      const key = s.pack ? userZoneKey(stored?.blobKey ?? "", sampleRate) : zoneKey(s.builtin!, zone.file, base, sampleRate);
       let p = zones.get(key);
       if (!p) {
         p = (async () => {
-          const r = await f(url);
-          if (!r.ok) throw new Error(`${zone.file}: HTTP ${r.status}`);
-          const lz = prepare(await decode(await r.arrayBuffer(), sampleRate), zone, m.kind, makeBuffer);
+          let data: ArrayBuffer;
+          if (s.pack) {
+            // #347: a project pack's recording, from the project's blob store (cached per blob key and sample rate).
+            const b = stored && userPacks ? await userPacks.blob(stored.blobKey) : undefined;
+            if (!b) throw new Error(`${zone.file} is missing on this device`);
+            data = await b.arrayBuffer();
+          } else {
+            const r = await f(new URL(`${s.builtin}/${zone.file}`, base).href);
+            if (!r.ok) throw new Error(`${zone.file}: HTTP ${r.status}`);
+            data = await r.arrayBuffer();
+          }
+          let decoded: AudioBuffer;
+          try { decoded = await decode(data, sampleRate); } catch (e) { throw new Error(`${zone.file} can't be decoded in this browser${e instanceof Error && e.message ? `: ${e.message}` : ""}`); }
+          const lz = prepare(decoded, zone, m.kind, makeBuffer);
           loadedZones.add(key);
           return lz;
         })();
         p.catch(() => zones.delete(key));
         zones.set(key, p);
       }
-      try { pack.zones.set(i, await p); } catch (e) { throw new Error(`Couldn't load the "${label(id)}" instrument (${e instanceof Error ? e.message : String(e)}).`); }
+      try { pack.zones.set(i, await p); } catch (e) { throw new Error(`Couldn't load the "${label(packKey)}" instrument (${e instanceof Error ? e.message : String(e)}).`); }
     }));
   }));
   return bank;
@@ -184,7 +238,7 @@ export const SAMPLER_TAIL = 1.5;
 
 /** Play one note of a sampler track into `out`. Returns nothing; missing zones (not loaded) are skipped. */
 export function samplerNote(ctx: BaseAudioContext, out: AudioNode, t: ClipTrack, bank: SampleBank | undefined, t0: number, len: number, midi: number, vel: number) {
-  const pack = bank?.get(t.sampler ?? "");
+  const pack = bank?.get(trackPackKey(t));
   if (!pack) return;
   const m = pack.manifest;
   const zi = pickZone(m, midi, vel);

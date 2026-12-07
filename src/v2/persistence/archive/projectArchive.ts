@@ -15,6 +15,7 @@ import { SCHEMA, newId, type Asset, type Project } from "../../domain/model";
 import { parseSeries, type Series } from "../../domain/series";
 import { pluginBlobKeys, pluginLocks } from "../../domain/pluginLocks";
 import { sceneLibraryEntries } from "../../domain/sceneAssets";
+import { samplerPackEntries } from "../../domain/samplerUserPacks";
 import type { BlobStore, Storage } from "../../ports/storage";
 import { SchemaError, migrateProject } from "../schema";
 import { Sha256, crc32 } from "./sha256";
@@ -72,6 +73,8 @@ export function projectMediaKeys(p: Project): Map<string, string> {
   for (const k of pluginBlobKeys(p)) if (!out.has(k)) out.set(k, "application/zip");
   // Scene Phase 6 (#361): the 3D asset library's files, once each however many scenes use them.
   for (const a of sceneLibraryEntries(p)) if (a.file && !out.has(a.file.blobKey)) out.set(a.file.blobKey, a.file.mime || "application/octet-stream");
+  // #347: imported sampler packs' recordings.
+  for (const k of samplerPackEntries(p)) for (const f of Object.values(k.files)) if (!out.has(f.blobKey)) out.set(f.blobKey, f.mime || "application/octet-stream");
   return out;
 }
 /** P5: every blob a Series' versions use. */
@@ -254,6 +257,7 @@ export async function importProjectArchive(storage: Storage, a: ArchivePreview, 
     // P84: plugin packages travel like media; a lock whose package was missing at export keeps a key that resolves to nothing.
     for (const [, lock] of pluginLocks(p)) lock.blobKey = keyOf(lock.blobKey);
     for (const a of sceneLibraryEntries(p)) if (a.file) a.file.blobKey = keyOf(a.file.blobKey);
+    for (const k of samplerPackEntries(p)) for (const f of Object.values(k.files)) f.blobKey = keyOf(f.blobKey);
     const now = opts.now ?? new Date().toISOString();
     if (mode === "copy") { p.id = newId("proj"); p.name = `${p.name} (copy)`; p.meta = { ...p.meta, createdAt: now }; }
     p.meta = { ...p.meta, updatedAt: now };

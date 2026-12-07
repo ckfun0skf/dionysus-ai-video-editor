@@ -3,13 +3,23 @@
  * transition, no storyboard slot or shot, no binding of a used code clip, not the source of a used asset's version).
  * Old versions = versions of kept assets that are not selected and that no clip, storyboard record or derived version
  * points at. Removing them is one undo step; their files are freed by the next start's storage clean-up.
+ * #347: unused instrument packs = project sampler packs no audio version's clip plays (`media.samplerPacks`); a pack a
+ * clip refers to is never offered, and removing one is refused while any version still uses it.
  */
 import type { Asset, AssetVersion, Project } from "./model";
 import { codeAssetOf } from "./codeRoles";
+import { packBytes, removeSamplerPack, samplerPackEntries, samplerPackUsers } from "./samplerUserPacks";
 
 export interface UnusedAsset { assetId: string; name: string; kind: Asset["kind"]; blobKeys: string[] }
 export interface OldVersion { assetId: string; versionId: string; name: string; index: number; createdAt: string; blobKey: string }
-export interface CleanupPlan { unused: UnusedAsset[]; oldVersions: OldVersion[] }
+/** #347: a sampler pack no audio clip plays. */
+export interface UnusedPack { packId: string; name: string; bytes: number; blobKeys: string[] }
+export interface CleanupPlan { unused: UnusedAsset[]; oldVersions: OldVersion[]; packs: UnusedPack[] }
+
+/** #347: project sampler packs that no version of any asset plays. */
+export function unusedSamplerPacks(p: Project): UnusedPack[] {
+  return samplerPackEntries(p).filter((k) => !samplerPackUsers(p, k.id).length).map((k) => ({ packId: k.id, name: k.name, bytes: packBytes(k), blobKeys: Object.values(k.files).map((f) => f.blobKey) }));
+}
 
 const sel = (a: Asset): AssetVersion | undefined => a.versions.find((v) => v.id === a.selectedVersionId) ?? a.versions[a.versions.length - 1];
 const keysOf = (v: AssetVersion) => [v.media.blobKey, ...(v.media.thumbKey ? [v.media.thumbKey] : []), ...(v.media.specKey ? [v.media.specKey] : [])];
@@ -53,11 +63,11 @@ export function cleanupPlan(p: Project, bindingRefs: Iterable<string> = []): Cle
       oldVersions.push({ assetId: a.id, versionId: v.id, name: a.name, index, createdAt: v.createdAt, blobKey: v.media.blobKey });
     });
   }
-  return { unused, oldVersions };
+  return { unused, oldVersions, packs: unusedSamplerPacks(p) };
 }
 
 /** Remove the chosen assets and versions (only ones the plan lists, so nothing in use can go). */
-export function applyCleanup(p: Project, assetIds: string[], versions: { assetId: string; versionId: string }[], bindingRefs: Iterable<string> = []): Project {
+export function applyCleanup(p: Project, assetIds: string[], versions: { assetId: string; versionId: string }[], bindingRefs: Iterable<string> = [], packIds: string[] = []): Project {
   const plan = cleanupPlan(p, bindingRefs);
   const drop = new Set(assetIds.filter((id) => plan.unused.some((u) => u.assetId === id)));
   const dropV = new Set(versions.filter((v) => plan.oldVersions.some((o) => o.assetId === v.assetId && o.versionId === v.versionId)).map((v) => `${v.assetId}/${v.versionId}`));
@@ -67,5 +77,8 @@ export function applyCleanup(p: Project, assetIds: string[], versions: { assetId
     const vs = a.versions.filter((v) => !dropV.has(`${id}/${v.id}`));
     assets[id] = vs.length === a.versions.length ? a : { ...a, versions: vs };
   }
-  return { ...p, assets };
+  // #347: a pack goes only when nothing left uses it (a clip removed in the same step frees its pack).
+  let out: Project = { ...p, assets };
+  for (const id of packIds) if (out.samplerPacks?.[id] && !samplerPackUsers(out, id).length) out = removeSamplerPack(out, id);
+  return out;
 }

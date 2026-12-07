@@ -50,6 +50,8 @@ export interface MediaRef {
   specKey?: string;
   /** P38: a code package (html) made as an effect or a transition (its manifest "role"); absent = a clip. */
   role?: "effect" | "transition";
+  /** #347: audio made from a clip: the project sampler packs (`Project.samplerPacks` ids) its clip plays. */
+  samplerPacks?: string[];
 }
 
 /** P18: an audio version taken from a video's audio track, `inSec`..`outSec` seconds into that video. */
@@ -381,6 +383,11 @@ export interface Project {
    * rigs) that scenes refer to by id. See domain/sceneAssets.ts.
    */
   sceneLibrary?: Record<string, import("./sceneAssets").ProjectSceneAsset>;
+  /**
+   * #347: instrument packs imported for the sampler (optional within 3.1): zones plus recordings (blobs, carried by
+   * project export) that audio clips play as `"sampler": "asset:<id>"`. See domain/samplerUserPacks.ts.
+   */
+  samplerPacks?: Record<string, import("./samplerUserPacks").ProjectSamplerPack>;
 }
 
 /** P89b: a motion path saved under a name (centre offsets, ticks from its start; see docs/v2/MOTION_PATH.md). */
