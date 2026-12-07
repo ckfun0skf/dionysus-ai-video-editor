@@ -135,9 +135,12 @@ describe("P74 scene clip type", () => {
     const u = clipUi(pl);
     expect(u).toMatchObject({ id: "scene", icon: "scene", kindClass: "is-scene", inspectorIcon: "scene", speed: false, volume: false, assetThumb: "none" });
     expect(u.inspectorTabs).toEqual(["scene", "basic", "chroma", "transition"]);
-    // P75: Scene first on the phone toolbar, so the panel is reachable at 390 px.
-    expect(u.toolbarMain).toEqual(["scene", "adjust"]);
-    expect(u.toolbar).toEqual(["scene", "adjust", "link", "to-main"]);
+    // P75: the scene editor first on the phone toolbar, so it is reachable at 390 px; P103: it is the type's workspace.
+    expect(u.toolbarMain).toEqual(["workspace", "adjust"]);
+    expect(u.toolbar).toEqual(["workspace", "adjust", "link", "to-main"]);
+    expect(u.inspectorActions).toEqual(["workspace"]);
+    expect(u.workspace).toMatchObject({ label: "Edit scene", icon: "scene" });
+    expect((await u.workspace!.load()).default).toBeTypeOf("function");
   });
 
   it("a scene placeholder draws the host slate and Fill offers only scenes", () => {

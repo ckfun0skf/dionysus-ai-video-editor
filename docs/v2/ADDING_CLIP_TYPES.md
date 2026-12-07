@@ -31,6 +31,8 @@ You do **not** write any of this per type:
   `get_timeline` marks it `unknown: true`. So never rename or remove a shipped id.
 - Layer order, transitions, effects and their scopes, blend modes, masks, crop, the clip box and hit tests, hidden
   tracks, undo, save and load, copy and paste, move, trim, split, ripple.
+- **A focused editor window** (P103), if you declare `workspace` in `ui.tsx`: the host hides all of its own chrome,
+  gives your editor the preview canvas and a Back to the timeline, and wires every entry point (step 4).
 
 ## Step by step
 
@@ -71,6 +73,19 @@ You do **not** write any of this per type:
    `effect`, `params`, `colour`), `inspectorActions`, mobile `toolbar` / `toolbarMain`, and flags (`speed`, `volume`,
    `timeTools`, `inOutFrames`, `linkedAudio`, `editor`, `extraTools`). A new panel is a host change in `V2App.tsx`
    (`tabsById`), named by id here.
+
+   **Its own editor (optional, P103).** A type with a world of its own (the 3D scene: characters, cameras, lights and
+   its own event timeline) can declare `workspace: { label, title?, icon?, load: () => import("../../ui/MyWorkspace") }`.
+   The workspace module (ui layer, under `src/v2/ui/`) default-exports a component taking `ClipWorkspaceProps`
+   (`ui/clipTypeUi.tsx`). When the clip is opened (double-click on the timeline, `<label>…` in the context menu,
+   `inspectorActions: ["workspace"]` for a desktop inspector button, the `workspace` phone tool) the host shows the
+   workspace **alone** — no app header, asset browser or Code panels, inspector, timeline or transport — and hands it
+   the program preview canvas (`preview`) to place, the player, the transport, and `onClose()` for **Back to the
+   timeline**. The host turns its own shortcuts off while it is open, closes it when the clip goes away, and shows a
+   Back screen if the module fails to load. The workspace must store each change as ONE project undo step
+   (`engine.dispatch`; an asset-version type saves a version, Replace current or Save as new version), keep every
+   change reachable by the type's agent tools, and ask before dropping unsaved work on Back. Types without
+   `workspace` are not affected. Details: §10 of `CLIP_PLUGIN_ARCHITECTURE.md`; checks: `ui/clipWorkspace.test.tsx`.
 5. **Give users a way to make one.** The registry does not create clips. Add a command in `src/v2/engine/commands.ts`
    (see `addBlankClip`: build the `Placement`, insert it with `ops.insertPlacement`), then a button or menu entry, and
    an agent tool if the AI should add it (`core.agent.tools` + `run`, which uses `api.edit(label, apply)` for one undo

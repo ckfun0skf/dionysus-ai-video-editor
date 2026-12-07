@@ -71,6 +71,14 @@ export interface SceneEditorProps {
   drafts?: SceneDraftStore;
   /** P81a (desktop): the program preview's box; the Edit view is drawn over it (else inside the editor). */
   viewHost?: () => HTMLElement | null | undefined;
+  /**
+   * P103 (workspace): the program preview, placed by the editor as its stage (the Edit view goes over it). With it the
+   * editor is the whole window (desktop: stage and properties side by side, the scene timeline below; phone: stage on
+   * top) and its close button is "Back to the timeline"; without it the editor is a panel / sheet as before.
+   */
+  preview?: ReactNode;
+  /** P103: the host's toast. */
+  onToast?: (message: string) => void;
 }
 
 const LANE = 48;
@@ -109,10 +117,15 @@ interface Draft { doc: SceneDoc; index: number; edge: RetimeEdge; at: number; du
  * frames (the magnet toggle, or hold Alt to flip it for one drag); times stay inside the clip's range on the scene
  * clock. Dropping a block on another object's track gives the event to that object when it has the same call. The
  * ruler scrubs the playhead (the main player follows). Arrow keys nudge the focused block or handle by a frame.
+ *
+ * P103: opened from the app it is the scene type's workspace (ui/SceneWorkspace.tsx): the whole window, the program
+ * preview as its stage (Edit view over it), and Back to the timeline asks to save, discard or keep editing.
  */
 export function SceneEditor(props: SceneEditorProps) {
   const { engine, project, placement, blobs, mobile, time, playing, onSeek, onTogglePlay, onClose, onPrime, onPreview, mirror } = props;
   const drafts = props.drafts ?? sceneDrafts();
+  /** P103: open as the clip type's workspace (the whole window, the preview as its stage). */
+  const ws = props.preview !== undefined;
   const version = versionOfPlacement(project, placement);
   const blobKey = version?.media.blobKey;
   const asset = project.assets[placement.source.assetId];
@@ -125,7 +138,7 @@ export function SceneEditor(props: SceneEditorProps) {
   const [adding, setAdding] = useState(false);
   const [pps, setPps] = useState(mobile ? 64 : 96);
   /** P80: which dialog is open: the Save choice, the discard confirmation, or the draft restore prompt. */
-  const [dialog, setDialog] = useState<"save" | "discard" | { restore: SceneDraft }>();
+  const [dialog, setDialog] = useState<"save" | "discard" | "leave" | { restore: SceneDraft }>();
   /** P80 (phone): the form section open in the bottom sheet. */
   const [part, setPart] = useState<Part>();
   /** P81a: the preview mode, the gizmo settings, and the values of a gizmo drag in progress. */
@@ -288,29 +301,39 @@ export function SceneEditor(props: SceneEditorProps) {
   };
 
   /** P80: Save: store the editor's scene and point the clip at it, ONE project undo step. */
-  const save = async (mode: clipVersion.VersionSaveMode) => {
+  const save = async (mode: clipVersion.VersionSaveMode): Promise<string | undefined> => {
     const w = workRef.current;
     const p = engine.getState().project;
     const pl = findClip(p, placement.id);
     const a = pl ? p.assets[pl.source.assetId] : undefined;
-    if (!w || !pl || !a) return;
+    if (!w || !pl || !a) return undefined;
     const m: clipVersion.VersionSaveMode = newOnly ? "new" : mode;
     setBusy(true);
     try {
       const next = await sceneVersion(blobs, a, w.doc);
       onPrime?.(next.media.blobKey, w.doc);
       ours.current.add(next.media.blobKey);
-      if (!engine.dispatch(cmd.addAssetVersion(a.id, next, pl.id, { mode: m, label: m === "replace" ? "Scene: replace current version" : "Scene: save as new version", remember: true }))) { setNote("The scene could not be saved."); return; }
+      if (!engine.dispatch(cmd.addAssetVersion(a.id, next, pl.id, { mode: m, label: m === "replace" ? "Scene: replace current version" : "Scene: save as new version", remember: true }))) { setNote("The scene could not be saved."); return undefined; }
       const after = engine.getState().project, v = versionOfPlacement(after, findClip(after, placement.id)!);
       put({ ...w, saved: w.doc, baseKey: next.media.blobKey, baseVersionId: v?.id ?? next.id, outside: undefined, restoredFrom: undefined });
       void drafts.delete(dkey).catch(() => undefined);
       const n = after.assets[a.id]?.versions.findIndex((x) => x.id === v?.id) ?? -1;
-      setNote(m === "replace" ? `Saved: replaced v${n + 1}.` : `Saved as v${n + 1}.`);
-    } catch (e) { setNote(`Couldn't save: ${e instanceof Error ? e.message : "failed"}`); }
+      const said = m === "replace" ? `Saved: replaced v${n + 1}.` : `Saved as v${n + 1}.`;
+      setNote(said);
+      return said;
+    } catch (e) { setNote(`Couldn't save: ${e instanceof Error ? e.message : "failed"}`); return undefined; }
     finally { setBusy(false); }
   };
-  /** Close (X, Cancel, Esc): asks first when there are unsaved changes. */
-  const requestClose = () => { if (drag.current) return; if (dirty) setDialog("discard"); else onClose(); };
+  /**
+   * Close (X, Cancel, Esc): asks first when there are unsaved changes. P103 (workspace): Back to the timeline offers to
+   * save them (as a new version, or replacing the current one), to discard them, or to keep editing.
+   */
+  const requestClose = () => { if (drag.current) return; if (dirty) setDialog(ws ? "leave" : "discard"); else onClose(); };
+  const saveAndLeave = async (mode: clipVersion.VersionSaveMode) => {
+    setDialog(undefined);
+    const said = await save(mode);
+    if (said) { props.onToast?.(`Scene ${said[0].toLowerCase()}${said.slice(1)}`); onClose(); }
+  };
   const discard = () => { flush.current = () => undefined; void drafts.delete(dkey).catch(() => undefined); setDialog(undefined); onClose(); };
   const restore = (d: SceneDraft) => {
     const w = workRef.current;
@@ -342,13 +365,15 @@ export function SceneEditor(props: SceneEditorProps) {
   const errors = issues.filter((i) => i.level === "error").length;
   const header = (
     <header className="v2-sed-head">
-      <button type="button" className="v2-icon v2-sed-close" aria-label="Close scene editor" title={dirty ? "Close (asks before discarding unsaved changes) · Esc" : "Close the scene editor (Esc)"} onClick={requestClose}><Ic g="✕" size={20} /></button>
+      {ws
+        ? <button type="button" className="v2-btn v2-sed-back" aria-label="Back to the timeline" title={dirty ? "Back to the timeline (asks before discarding unsaved changes) · Esc" : "Back to the timeline (Esc)"} onClick={requestClose}><Ic g="anim-in" size={18} />{!mobile && <span>Timeline</span>}</button>
+        : <button type="button" className="v2-icon v2-sed-close" aria-label="Close scene editor" title={dirty ? "Close (asks before discarding unsaved changes) · Esc" : "Close the scene editor (Esc)"} onClick={requestClose}><Ic g="✕" size={20} /></button>}
       <strong className="v2-sed-title"><Ic g="scene" size={16} /> {doc?.name || asset?.name || "3D scene"}</strong>
       <span className="v2-sed-ver" title="The scene version this clip shows">v{vIndex || "?"}{dirty ? " · edited" : ""}{busy ? " · saving…" : ""}</span>
       <span className="v2-spacer" />
       <button type="button" className="v2-icon" aria-label="Undo" title={work?.past.length ? `Undo ${work.past.at(-1)!.label}` : "Undo"} disabled={!work?.past.length} onClick={undo}><Ic g="↶" size={18} /></button>
       <button type="button" className="v2-icon" aria-label="Redo" title={work?.future.length ? `Redo ${work.future[0].label}` : "Redo"} disabled={!work?.future.length} onClick={redo}><Ic g="↷" size={18} /></button>
-      {!mobile && <button type="button" className="v2-btn v2-sed-cancel" onClick={requestClose} title="Close without saving (asks first when something changed)">Cancel</button>}
+      {!mobile && !ws && <button type="button" className="v2-btn v2-sed-cancel" onClick={requestClose} title="Close without saving (asks first when something changed)">Cancel</button>}
       <button type="button" className="v2-btn primary v2-sed-save" disabled={!dirty || busy} onClick={() => setDialog("save")} title="Save the scene: replace the current version or add a new one"><Ic g="✓" size={16} /> Save</button>
     </header>
   );
@@ -374,7 +399,7 @@ export function SceneEditor(props: SceneEditorProps) {
 
   if (!doc) {
     const err = loaded?.key === blobKey ? loaded?.error : undefined;
-    return <div className={`v2-scene-editor ${mobile ? "is-phone" : "is-desk"}`} role="dialog" aria-label="Scene editor">{header}<p className="v2-abnote">{err ?? "Loading scene…"}</p></div>;
+    return <div className={`v2-scene-editor ${mobile ? "is-phone" : "is-desk"}${ws ? " is-workspace" : ""}`} role="dialog" aria-label="Scene editor">{header}<p className="v2-abnote">{err ?? "Loading scene…"}</p></div>;
   }
 
   const fps = project.settings.fps > 0 ? project.settings.fps : 30;
@@ -715,7 +740,7 @@ export function SceneEditor(props: SceneEditorProps) {
       {!mobile && gzInfoEl}
     </div>
   );
-  const viewHost = !mobile && editView ? props.viewHost?.() : undefined;
+  const viewHost = !mobile && editView && !ws ? props.viewHost?.() : undefined;
 
   // P80 (phone): context actions for the selection, like the main timeline's bottom toolbar; a section opens in a sheet.
   const ctxTool = (icon: string, label: string, run: () => void, opts: { on?: boolean; danger?: boolean; title?: string } = {}) =>
@@ -777,6 +802,13 @@ export function SceneEditor(props: SceneEditorProps) {
         { id: "replace", title: "Replace current", text: `Overwrite v${vIndex}. Other clips using v${vIndex} update too.`, disabled: newOnly, focus: lastMode === "replace" && !newOnly, run: () => { setDialog(undefined); void save("replace"); } },
         { id: "new", title: "Save as new version", text: `Keep v${vIndex} and add v${nextNo}; this clip shows v${nextNo}.`, focus: lastMode !== "replace" || newOnly, run: () => { setDialog(undefined); void save("new"); } },
       ]} />}
+    {dialog === "leave" && <ChoiceDialog title="Save your changes?" onCancel={() => setDialog(undefined)} cancelLabel="Keep editing"
+      note={newOnly ? (work?.outside ? "The clip shows a scene changed outside the editor, so your changes can only be saved as a new version." : "Your restored draft was made from another version, so it can only be saved as a new version.") : undefined}
+      choices={[
+        { id: "new", title: "Save as new version", text: `Keep v${vIndex} and add v${nextNo}; this clip shows v${nextNo}. Then back to the timeline.`, focus: lastMode !== "replace" || newOnly, run: () => void saveAndLeave("new") },
+        { id: "replace", title: "Replace current", text: `Overwrite v${vIndex} (other clips using it update too). Then back to the timeline.`, disabled: newOnly, focus: lastMode === "replace" && !newOnly, run: () => void saveAndLeave("replace") },
+        { id: "discard", title: "Discard changes", text: "Back to the timeline without the edits since the last save.", run: discard },
+      ]} />}
     {dialog === "discard" && <ConfirmDialog title="Discard unsaved changes?" message="The edits you made to this scene since the last save will be lost." confirm="Discard" onCancel={() => setDialog(undefined)} onConfirm={discard} />}
     {dialog && typeof dialog === "object" && <ChoiceDialog title="Restore unsaved changes?" onCancel={dropDraft} cancelLabel="Discard draft"
       note={draftNote(dialog.restore, work, versions)}
@@ -788,7 +820,7 @@ export function SceneEditor(props: SceneEditorProps) {
   </p>;
 
   return (<SceneLibraryContext.Provider value={libraryHost}>
-    <div ref={rootRef} tabIndex={-1} className={`v2-scene-editor ${mobile ? "is-phone" : "is-desk"}`} role="dialog" aria-label="Scene editor" data-testid="scene-editor" onKeyDown={(e) => {
+    <div ref={rootRef} tabIndex={-1} className={`v2-scene-editor ${mobile ? "is-phone" : "is-desk"}${ws ? " is-workspace" : ""}`} role="dialog" aria-label="Scene editor" data-testid="scene-editor" onKeyDown={(e) => {
       // Inside the editor the app's shortcuts are off (it is a dialog); these few work here, never in a field.
       // Esc: a field with typed changes reverts them first (it stops the key); otherwise it closes the editor (asking
       // first when there are unsaved changes).
@@ -805,16 +837,33 @@ export function SceneEditor(props: SceneEditorProps) {
     }}>
       {header}
       {banner}
-      {mobile && (editView || (mirror && <Mirror source={mirror} />))}
-      {mobile && editView && gzInfoEl}
-      {!mobile && editView && (viewHost ? createPortal(editView, viewHost) : editView)}
-      {toolbar}
-      {mobile ? <>
+      {ws ? (mobile ? <>
+        <div className="v2-sed-stage" data-testid="scene-stage">{props.preview}{editView}</div>
+        {editView && gzInfoEl}
+        {toolbar}
         <div className="v2-sed-body">{tracksEl}</div>
         {note && <p className="v2-abnote v2-sed-note" role="status">{note}</p>}
         {ctxBar}
         {partSheet}
-      </> : <div className="v2-sed-body">{tracksEl}{panel}</div>}
+      </> : <>
+        <div className="v2-sed-main">
+          <div className="v2-sed-stage" data-testid="scene-stage">{props.preview}{editView}</div>
+          {panel}
+        </div>
+        {toolbar}
+        <div className="v2-sed-body is-tracks">{tracksEl}</div>
+      </>) : <>
+        {mobile && (editView || (mirror && <Mirror source={mirror} />))}
+        {mobile && editView && gzInfoEl}
+        {!mobile && editView && (viewHost ? createPortal(editView, viewHost) : editView)}
+        {toolbar}
+        {mobile ? <>
+          <div className="v2-sed-body">{tracksEl}</div>
+          {note && <p className="v2-abnote v2-sed-note" role="status">{note}</p>}
+          {ctxBar}
+          {partSheet}
+        </> : <div className="v2-sed-body">{tracksEl}{panel}</div>}
+      </>}
       {dialogs}
     </div>
   </SceneLibraryContext.Provider>

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "project": "Dionysus",
-  "updatedAt": "2026-12-01",
+  "updatedAt": "2026-12-07",
   "sourceOfTruth": "public/doc/tasks.json on main (see docs/v2/MODULE_DESIGN.md §14)",
   "statusDefinitions": {
     "done": "Implementation exists and has evidence; release/browser validation may still be pending.",
@@ -3516,6 +3516,12 @@
           "title": "Audio (#347, follow-up of P91 #345/#346): user-supplied sample packs for the sampler instrument; dionysus.audioclip/1 stays backwards compatible (built-in ids unchanged; old clips play exactly as before). A sampler track plays a pack imported into the project as \"sampler\": \"asset:<id>\" with an optional \"samplerFallback\" (a built-in id). Import (persistence/samplerPackImport.ts, the project-archive zip reader, no new dependencies): a zip or audio files (.wav .mp3 .ogg .oga .opus .flac .m4a .aac) plus an optional dionysus.samplerpack/1 manifest or a basic SFZ subset (sample, key, lokey, hikey, pitch_keycenter, lovel, hivel, volume, tune, ampeg_attack, ampeg_release, default_path; other opcodes ignored with a warning); without either, files are mapped by the note in the name (C4, F#3, Bb2, a MIDI number) with velocity layers (p … ff, v1 …). Limits 64 MB per pack, 16 MB per recording, 256 recordings, refused with the reason. Recordings are blobs in the project's store (IndexedDB), the pack in Project.samplerPacks (domain/samplerUserPacks.ts). Missing pack: a validation error (Audio editor Sound and Clip tabs; create_audio refuses) and the track plays its samplerFallback (else piano); the editor and the agent fill samplerFallback with the nearest built-in pack. Project export carries the packs; storage clean-up keeps their blobs; audio versions record the packs they play (media.samplerPacks), so Clean up project lists only unused instrument packs and deleting a played pack is refused. Rendering stays deterministic (the saved WAV is the editor's offline render). UI: pack chooser and Import pack… in the Audio editor (Sound tab and Add track), Add audio → Import instrument pack… (desktop and phone). Agent: list_sampler_packs, import_sampler_pack, delete_sampler_pack, delete_assets samplerPacks; docs/v2/AUDIO_CLIP_FORMAT.md (User sample packs), generated AI files, agent golden.",
           "status": "done",
           "progress": 100
+        },
+        {
+          "id": "P103-CLIP-WORKSPACE",
+          "title": "Clip type workspaces: a clip type can declare its own full editor (ClipTypeUi.workspace { label, title, icon, load }); opening such a clip (double-click on the timeline, the context menu, the inspector header button, the first phone clip tool) shows that editor alone in place of the video editor — no app header, asset browser with its Code panels, inspector, timeline or transport — with the program preview as its stage and Back to the timeline (asking to save as a new version, replace, discard or keep editing when there are unsaved changes). The host (ui/ClipWorkspaceHost.tsx) loads the editor lazily, turns the app's shortcuts off while it is open, closes it when the clip goes away and shows a Back screen if it fails to load. The 3D scene clip is the first type with a workspace (ui/SceneWorkspace.tsx); other types are unchanged. Docs: CLIP_PLUGIN_ARCHITECTURE.md §10, ADDING_CLIP_TYPES.md step 4. Tests: ui/clipWorkspace.test.tsx.",
+          "status": "in_progress",
+          "progress": 90
         }
       ]
     }

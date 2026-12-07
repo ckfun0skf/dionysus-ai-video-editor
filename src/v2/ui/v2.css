@@ -2135,3 +2135,18 @@ select.v2-tp-field { -webkit-appearance: none; appearance: none; padding-right: 
 .v2-pick-packs { display: grid; gap: 8px; margin: 4px 0 12px; }
 .v2-pick-packs > p { margin: 0; font-size: 13px; }
 .v2-pick-packlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+/* P103: a clip type's own editor (workspace) fills the window; the host keeps only the program preview for it. */
+.v2-app.is-workspace > .v2-scene-editor, .v2-app.is-workspace > .v2-workspace-shell { flex: 1; min-height: 0; }
+.v2-workspace-shell { display: flex; flex-direction: column; background: var(--panel); }
+.v2-workspace-head { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+.v2-app .v2-workspace-shell .v2-abnote { padding: 16px; }
+.v2-scene-editor.is-workspace.is-phone { position: relative; inset: auto; z-index: auto; height: auto; }
+.v2-scene-editor.is-workspace.is-desk { height: auto; }
+.v2-app .v2-scene-editor button.v2-btn.v2-sed-back { padding: 0 12px 0 8px; }
+.v2-sed-main { flex: 1 1 58%; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; border-bottom: 1px solid var(--line); }
+.v2-sed-stage { position: relative; min-width: 0; min-height: 0; display: flex; background: #000; overflow: hidden; }
+.v2-sed-stage > .v2-canvas-wrap { flex: 1; min-width: 0; min-height: 0; }
+.v2-sed-stage > .v2-sed-editview { position: absolute; inset: 0; z-index: 6; }
+.v2-scene-editor.is-workspace .v2-sed-body.is-tracks { flex: 1 1 42%; display: block; min-height: 120px; }
+.v2-scene-editor.is-workspace .v2-sed-body.is-tracks > .v2-sed-tracks { height: 100%; }
+.v2-scene-editor.is-workspace.is-phone > .v2-sed-stage { flex: none; height: 32dvh; }
