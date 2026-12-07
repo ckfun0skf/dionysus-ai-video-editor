@@ -5,7 +5,7 @@
  */
 import { newId } from "../domain/model";
 import { MAX_PACK_BYTES, MAX_PACK_FILE_BYTES, PACK_AUDIO_EXT, packAudioExt, planSamplerPack, samplerPackId, type PackImportOptions, type PackInputFile, type ProjectSamplerPack, type SamplerPackStore } from "../domain/samplerUserPacks";
-import { readZipIndex, zipEntryBlob, ZipError } from "./archive/zip";
+import { readBlobBytes, readZipIndex, zipEntryBlob, ZipError } from "./archive/zip";
 
 /** A file to import: a File, or any Blob with a name (agent tools). */
 export interface PackSourceFile { name: string; blob: Blob }
@@ -46,7 +46,7 @@ export async function importSamplerPack(blobs: { put(key: string, blob: Blob): P
   for (const e of all) {
     if (isText(e.path)) {
       if (e.bytes > MAX_TEXT) continue;
-      inputs.push({ path: e.path, bytes: e.bytes, text: await (await e.read()).text() });
+      inputs.push({ path: e.path, bytes: e.bytes, text: new TextDecoder().decode(await readBlobBytes(await e.read())) });
     } else inputs.push({ path: e.path, bytes: e.bytes });
   }
   const zipName = files.length === 1 && isZip(files[0]) ? files[0].name.replace(/\.zip$/i, "") : undefined;
