@@ -117,6 +117,9 @@ interface Draft { doc: SceneDoc; index: number; edge: RetimeEdge; at: number; du
  * frames (the magnet toggle, or hold Alt to flip it for one drag); times stay inside the clip's range on the scene
  * clock. Dropping a block on another object's track gives the event to that object when it has the same call. The
  * ruler scrubs the playhead (the main player follows). Arrow keys nudge the focused block or handle by a frame.
+ *
+ * P102: opened from the app it is the scene type's workspace (ui/SceneWorkspace.tsx): the whole window, the program
+ * preview as its stage (Edit view over it), and Back to the timeline asks to save, discard or keep editing.
  */
 export function SceneEditor(props: SceneEditorProps) {
   const { engine, project, placement, blobs, mobile, time, playing, onSeek, onTogglePlay, onClose, onPrime, onPreview, mirror } = props;
@@ -135,7 +138,7 @@ export function SceneEditor(props: SceneEditorProps) {
   const [adding, setAdding] = useState(false);
   const [pps, setPps] = useState(mobile ? 64 : 96);
   /** P80: which dialog is open: the Save choice, the discard confirmation, or the draft restore prompt. */
-  const [dialog, setDialog] = useState<"save" | "discard" | { restore: SceneDraft }>();
+  const [dialog, setDialog] = useState<"save" | "discard" | "leave" | { restore: SceneDraft }>();
   /** P80 (phone): the form section open in the bottom sheet. */
   const [part, setPart] = useState<Part>();
   /** P81a: the preview mode, the gizmo settings, and the values of a gizmo drag in progress. */
@@ -298,29 +301,39 @@ export function SceneEditor(props: SceneEditorProps) {
   };
 
   /** P80: Save: store the editor's scene and point the clip at it, ONE project undo step. */
-  const save = async (mode: clipVersion.VersionSaveMode) => {
+  const save = async (mode: clipVersion.VersionSaveMode): Promise<string | undefined> => {
     const w = workRef.current;
     const p = engine.getState().project;
     const pl = findClip(p, placement.id);
     const a = pl ? p.assets[pl.source.assetId] : undefined;
-    if (!w || !pl || !a) return;
+    if (!w || !pl || !a) return undefined;
     const m: clipVersion.VersionSaveMode = newOnly ? "new" : mode;
     setBusy(true);
     try {
       const next = await sceneVersion(blobs, a, w.doc);
       onPrime?.(next.media.blobKey, w.doc);
       ours.current.add(next.media.blobKey);
-      if (!engine.dispatch(cmd.addAssetVersion(a.id, next, pl.id, { mode: m, label: m === "replace" ? "Scene: replace current version" : "Scene: save as new version", remember: true }))) { setNote("The scene could not be saved."); return; }
+      if (!engine.dispatch(cmd.addAssetVersion(a.id, next, pl.id, { mode: m, label: m === "replace" ? "Scene: replace current version" : "Scene: save as new version", remember: true }))) { setNote("The scene could not be saved."); return undefined; }
       const after = engine.getState().project, v = versionOfPlacement(after, findClip(after, placement.id)!);
       put({ ...w, saved: w.doc, baseKey: next.media.blobKey, baseVersionId: v?.id ?? next.id, outside: undefined, restoredFrom: undefined });
       void drafts.delete(dkey).catch(() => undefined);
       const n = after.assets[a.id]?.versions.findIndex((x) => x.id === v?.id) ?? -1;
-      setNote(m === "replace" ? `Saved: replaced v${n + 1}.` : `Saved as v${n + 1}.`);
-    } catch (e) { setNote(`Couldn't save: ${e instanceof Error ? e.message : "failed"}`); }
+      const said = m === "replace" ? `Saved: replaced v${n + 1}.` : `Saved as v${n + 1}.`;
+      setNote(said);
+      return said;
+    } catch (e) { setNote(`Couldn't save: ${e instanceof Error ? e.message : "failed"}`); return undefined; }
     finally { setBusy(false); }
   };
-  /** Close (X, Cancel, Esc): asks first when there are unsaved changes. */
-  const requestClose = () => { if (drag.current) return; if (dirty) setDialog("discard"); else onClose(); };
+  /**
+   * Close (X, Cancel, Esc): asks first when there are unsaved changes. P102 (workspace): Back to the timeline offers to
+   * save them (as a new version, or replacing the current one), to discard them, or to keep editing.
+   */
+  const requestClose = () => { if (drag.current) return; if (dirty) setDialog(ws ? "leave" : "discard"); else onClose(); };
+  const saveAndLeave = async (mode: clipVersion.VersionSaveMode) => {
+    setDialog(undefined);
+    const said = await save(mode);
+    if (said) { props.onToast?.(`Scene ${said[0].toLowerCase()}${said.slice(1)}`); onClose(); }
+  };
   const discard = () => { flush.current = () => undefined; void drafts.delete(dkey).catch(() => undefined); setDialog(undefined); onClose(); };
   const restore = (d: SceneDraft) => {
     const w = workRef.current;
@@ -788,6 +801,13 @@ export function SceneEditor(props: SceneEditorProps) {
       choices={[
         { id: "replace", title: "Replace current", text: `Overwrite v${vIndex}. Other clips using v${vIndex} update too.`, disabled: newOnly, focus: lastMode === "replace" && !newOnly, run: () => { setDialog(undefined); void save("replace"); } },
         { id: "new", title: "Save as new version", text: `Keep v${vIndex} and add v${nextNo}; this clip shows v${nextNo}.`, focus: lastMode !== "replace" || newOnly, run: () => { setDialog(undefined); void save("new"); } },
+      ]} />}
+    {dialog === "leave" && <ChoiceDialog title="Save your changes?" onCancel={() => setDialog(undefined)} cancelLabel="Keep editing"
+      note={newOnly ? (work?.outside ? "The clip shows a scene changed outside the editor, so your changes can only be saved as a new version." : "Your restored draft was made from another version, so it can only be saved as a new version.") : undefined}
+      choices={[
+        { id: "new", title: "Save as new version", text: `Keep v${vIndex} and add v${nextNo}; this clip shows v${nextNo}. Then back to the timeline.`, focus: lastMode !== "replace" || newOnly, run: () => void saveAndLeave("new") },
+        { id: "replace", title: "Replace current", text: `Overwrite v${vIndex} (other clips using it update too). Then back to the timeline.`, disabled: newOnly, focus: lastMode === "replace" && !newOnly, run: () => void saveAndLeave("replace") },
+        { id: "discard", title: "Discard changes", text: "Back to the timeline without the edits since the last save.", run: discard },
       ]} />}
     {dialog === "discard" && <ConfirmDialog title="Discard unsaved changes?" message="The edits you made to this scene since the last save will be lost." confirm="Discard" onCancel={() => setDialog(undefined)} onConfirm={discard} />}
     {dialog && typeof dialog === "object" && <ChoiceDialog title="Restore unsaved changes?" onCancel={dropDraft} cancelLabel="Discard draft"

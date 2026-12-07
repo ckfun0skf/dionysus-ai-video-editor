@@ -39,7 +39,7 @@ export type ToolRef = ToolId | ToolId[];
  * open: the host draws none of its own chrome (header, asset browser, inspector, timeline, Code panels), only the
  * program preview the workspace places with `preview`.
  *
- * The rules a workspace keeps (docs/v2/CLIP_PLUGIN_ARCHITECTURE.md §9): every change it stores is ONE project undo step
+ * The rules a workspace keeps (docs/v2/CLIP_PLUGIN_ARCHITECTURE.md §10): every change it stores is ONE project undo step
  * through `engine.dispatch` (a type whose data lives in an asset version saves a version: Replace current or Save as new
  * version, like the scene editor), anything it can do is also reachable by the type's agent tools (`core.agent`), and
  * `onClose` always works (it may ask first about unsaved changes).

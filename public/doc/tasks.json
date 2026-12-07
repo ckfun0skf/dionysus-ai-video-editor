@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "project": "Dionysus",
-  "updatedAt": "2026-12-01",
+  "updatedAt": "2026-12-07",
   "sourceOfTruth": "public/doc/tasks.json on main (see docs/v2/MODULE_DESIGN.md §14)",
   "statusDefinitions": {
     "done": "Implementation exists and has evidence; release/browser validation may still be pending.",
@@ -3508,6 +3508,12 @@
         {
           "id": "P101-SCENE-STYLE",
           "title": "Scene Phase 10 (#365, epic #366): style presets and rendering polish; dionysus.scene/1 stays backwards compatible (a scene without world.style or the new optional fields is the same document and renders as before). Style presets (domain/sceneStyle.ts): world.style anime | painterly | arcane | storybook | diorama sets materials by kind (shapes and models, characters, terrain, scatter), outlines, rim, cel and face shading, grading, post, shadow filter, lamp halos, water shorelines and scatter sway together; objects keep their glow, roughness, metalness and unlit / keep type and take their own style (another preset or none); grading combines with the scene's (exposure, focus and bloom stay the scene's); words for the presets (anime cel, BotW-like, low-poly diorama …); use_template, film_shot, film_sequence and mood words take a style. Rendering polish (render/sceneStylePage.ts, three.js 0.160, no new dependencies): cel material (threshold, softness, shadowColor shared by cast shadows, face shadow control by the head's facing, skinned too), painted grain and flat shading, god rays (radial light shafts from the sun's screen position), brush strokes (Kuwahara), paper texture, tilt-shift, point-light halos (light fog around lamps), world.shadows pcf / pcfsoft / vsm (blurred by shadow.radius), depth-aware water shoreline (water.shore: a depth pre-pass, foam where anything meets the water, colour by real depth), scatter fullSway (shadows and outlines sway with the copies) and lod.simplify (vertex-clustered meshes for far chunks). Editor: Style and Shadow filter in Look, post god rays / brush strokes / paper / tilt-shift, light halo, object Style and the Cel material fields, painted texture, flat shading, water shoreline, scatter sway and simpler far copies. Agent: set_scene_world style / shadows, set_scene_light halo, object style and cel material, style in use_template / film_shot / film_sequence; guide rule, generated AI files, agent golden, docs/v2/SCENE_FORMAT.md (Style presets and rendering polish). Benchmark in Chrome: docs/v2/benchmark/phase10-before.jpg and one sheet per preset (phase10-anime.jpg, phase10-painterly.jpg, phase10-arcane.jpg, phase10-storybook.jpg, phase10-diorama.jpg) plus export timing against a budget (docs/v2/benchmark/phase10-timing.md).",
+          "status": "in_progress",
+          "progress": 90
+        },
+        {
+          "id": "P102-CLIP-WORKSPACE",
+          "title": "Clip type workspaces: a clip type can declare its own full editor (ClipTypeUi.workspace { label, title, icon, load }); opening such a clip (double-click on the timeline, the context menu, the inspector header button, the first phone clip tool) shows that editor alone in place of the video editor — no app header, asset browser with its Code panels, inspector, timeline or transport — with the program preview as its stage and Back to the timeline (asking to save as a new version, replace, discard or keep editing when there are unsaved changes). The host (ui/ClipWorkspaceHost.tsx) loads the editor lazily, turns the app's shortcuts off while it is open, closes it when the clip goes away and shows a Back screen if it fails to load. The 3D scene clip is the first type with a workspace (ui/SceneWorkspace.tsx); other types are unchanged. Docs: CLIP_PLUGIN_ARCHITECTURE.md §10, ADDING_CLIP_TYPES.md step 4. Tests: ui/clipWorkspace.test.tsx.",
           "status": "in_progress",
           "progress": 90
         }

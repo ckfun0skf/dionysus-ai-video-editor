@@ -488,7 +488,7 @@ export function Timeline({ engine, project, time, playing, onSeek, selectedId, s
                 return (
                   <div key={p.id} className={`v2-clip clip-${p.clipType} ${inSel ? "is-selected" : ""} ${loads?.has(p.id) ? "is-loading" : ""} ${clipNoThumb(p, thumbs, strips) ? "is-nothumb" : ""} ${clipKindClass(p)}`} data-placement-id={p.id}
                     style={{ left: toPx(p.startTicks), width: Math.max(4, toPx(p.durationTicks)), ...clipThumbStyle(p, thumbs, strips) }}
-                    onPointerDown={(e) => onClipDown(e, p.id, t.id, p.startTicks)} title={`${u.titlePrefix ? `${u.titlePrefix}${name}` : name ?? ""}${onOpenClip && u.workspace ? ` — double-click to ${u.workspace.label.toLowerCase()}` : ""}`}
+                    onPointerDown={(e) => onClipDown(e, p.id, t.id, p.startTicks)} title={onOpenClip && u.workspace ? `${name ?? ""} — double-click to ${u.workspace.label.toLowerCase()}` : u.titlePrefix ? `${u.titlePrefix}${name}` : name}
                     onDoubleClick={onOpenClip && u.workspace ? (e) => { e.stopPropagation(); onOpenClip(p.id); } : undefined}>
                     <ClipBody p={p} track={t} isMain={t.id === main?.id} project={project} pps={pps} strips={strips} peaks={peaks} loads={loads} />
                     {sel && <>

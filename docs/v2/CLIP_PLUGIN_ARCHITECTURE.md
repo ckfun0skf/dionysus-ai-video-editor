@@ -220,6 +220,7 @@ export interface ClipInstance<Data = unknown> {
 // assetPreviews. Inspector/toolbar fields (P70): inspectorIcon, inspectorTitle, inspectorTabs, inspectorActions,
 // toolbar, toolbarMain, extraTools, editor, speed, volume, timeTools, inOutFrames, linkedAudio, transformInAudioTab;
 // they name host-owned tabs/tools/actions instead of the inspectorTabs()/toolbarActions() functions sketched below.
+// P102: `workspace` ({ label, title?, icon?, load }) gives the type its own full editor (§10).
 export interface ClipTypeUi {
   id: string;
   icon: string;                            // key into ui/Icon.tsx ICONS (monochrome lucide line icons)
@@ -789,3 +790,56 @@ on 2026-11-19 by decisions 10–17.
 7. **Phase 3 trust:** where may plugins be loaded from (any https URL, a list you approve, only local zip files), and
    may they add inspector UI (sandboxed iframe panels) and agent tools?
 8. **Phase 1 order and size:** eight PRs as listed, merged one at a time — or fewer, larger PRs?
+
+## 10. A clip type's own editor (workspace, P102)
+
+Some clip types are a world of their own: a 3D scene has characters, cameras, lights, a style and its own timeline of
+events, none of which is a video-editor concept. Editing such a clip inside the video editor (asset browser with its
+Code tab, inspector tabs such as Chroma key, the timeline toolbar, the transport) buries its tools under ones that do
+not apply. Since P102 a type can declare **its own editor**, a *workspace*, in its `ui.tsx`:
+
+```ts
+// src/v2/clipTypes/scene/ui.tsx
+const scene: ClipTypeUi = {
+  id: "scene",
+  // …timeline and inspector fields as before…
+  inspectorActions: ["workspace"],          // an "Edit scene" button in the desktop inspector header
+  toolbar: ["workspace", "adjust", "link", "to-main"], // the first phone clip tool opens it
+  workspace: {
+    label: "Edit scene",                    // context menu, inspector button, phone tool, double-click tooltip
+    title: "Open the 3D scene editor: …",   // tooltips
+    icon: "scene",
+    load: () => import("../../ui/SceneWorkspace"), // lazy: kept out of the startup bundle
+  },
+};
+```
+
+`load()` resolves to a module whose default export is a React component taking `ClipWorkspaceProps`
+(`ui/clipTypeUi.tsx`): the engine, project, placement, blob store, the player, `mobile`, the timeline time and
+transport, `onClose()`, the program `preview` (the canvas the player draws, for the workspace to place) with
+`previewHost()`, and the host's `toast()`.
+
+**What the host does (`ui/V2App.tsx`, `ui/ClipWorkspaceHost.tsx`).** Opening the clip (double-click on the timeline,
+the context menu's `<label>…`, the inspector header button `workspace`, the phone tool `workspace`) renders the
+workspace **alone**: the app header, asset browser (Code panels included), inspector, timeline, transport, transform
+handles and phone toolbars are not drawn; only the preview canvas is kept and handed over. The app's own keyboard
+shortcuts are off while it is open (the workspace has its own). The clip stays selected, and the workspace closes by
+itself when its clip goes away (an undo, an agent deleting it). The module is loaded on first open; while it loads, and
+if it fails to load or throws, a plain screen with **Back to the timeline** shows and the project is untouched.
+
+**Rules a workspace keeps** (the same as any editing UI):
+
+- **Layers.** The workspace component is ui-layer code (`ui/`); the type's `ui.tsx` only points at it with `import()`.
+  `domain` and `clipTypes` stay free of DOM names; `ui` imports `clipTypes` only through its barrel
+  (`src/v2/architecture.test.ts`).
+- **Undo.** Every change it stores is ONE project undo step through `engine.dispatch`. A type whose data lives in an
+  asset version (a scene) keeps a working copy with its own undo inside the workspace and saves it as a version:
+  Replace current or Save as new version (the version-save session rules of `clipVersion`).
+- **Agent parity.** The workspace is a view. Everything it can change must also be reachable by the type's agent tools
+  (`core.agent`, WebMCP); opening or closing it changes nothing in the project.
+- **A way back.** `onClose()` always works; with unsaved work the workspace asks first (save, discard or keep editing).
+
+Types that do not declare `workspace` are unchanged: they are edited in the inspector, sheets and timeline as before
+(`src/v2/ui/clipWorkspace.test.tsx` checks that only `scene` declares one, and that placeholders, plugins and unknown
+types never get one). A third-party plugin (Phase 3) cannot declare a workspace yet: its editor is the declarative
+Params form, because plugin code only runs in its render sandbox.

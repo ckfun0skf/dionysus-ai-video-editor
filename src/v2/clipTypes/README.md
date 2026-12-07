@@ -45,7 +45,8 @@ clipTypes/
   <id>/ui.tsx   video, image, audio, html, text, effect, blank (P69), scene (P74): default export ClipTypeUi
                 (declarative timeline fields: name, icon, body, background, filmstrip, waveform, assetThumb, …;
                 P70 inspector/toolbar fields: inspectorTabs, inspectorActions, toolbar, editor, speed, volume, …
-                naming host-owned tabs, tools and actions);
+                naming host-owned tabs, tools and actions; P102 `workspace`: the type's own full editor, loaded with
+                import(), shown alone in place of the video editor — scene);
                 discovered by src/v2/ui/clipTypeUi.tsx, missing fields take DEFAULT_CLIP_UI; placeholders get the host's
                 PLACEHOLDER_UI and unknown ids UNKNOWN_CLIP_UI (P73).
                 UI-layer code: React and ui helpers allowed.
