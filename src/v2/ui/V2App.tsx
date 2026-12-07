@@ -287,6 +287,12 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
   const wsPl = wsClip ? findPlacement(comp, wsClip)?.placement : undefined;
   const wsDef = wsPl ? clipWorkspace(wsPl) : undefined;
   useEffect(() => { if (wsClip && !wsDef) setWsClip(undefined); }, [wsClip, wsDef]);
+  // P102: the workspace edits the clip at the playhead: when it opens with the playhead outside the clip, go to its start.
+  useEffect(() => {
+    if (!wsPl) return;
+    const t = player.time;
+    if (t < wsPl.startTicks || t >= wsPl.startTicks + wsPl.durationTicks) { player.pause(); player.seek(wsPl.startTicks); }
+  }, [wsPl?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   /** P102: open a clip in its type's own editor (only types that declare `workspace`); the clip stays selected. */
   const openWorkspace = (id: string) => {
     const f = findPlacement(comp, id);
@@ -473,6 +479,12 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
   }, []);
   const fsActive = fs || docFs;
   useEffect(() => { player.canvas = canvasRef.current ?? undefined; player.draw(); }, [player, mobile, wsClip]);
+  // P102: the workspace mounts its preview canvas later (after its module and its data have loaded): point the player at
+  // it whenever it mounts.
+  const wsCanvasRef = useCallback((c: HTMLCanvasElement | null) => {
+    (canvasRef as { current: HTMLCanvasElement | null }).current = c;
+    if (c) { player.canvas = c; player.draw(); }
+  }, [player]);
   /** P27-PREVIEW-STABILITY: "Loading" badge while the preview waits for media. */
   const [mediaLoading, setMediaLoading] = useState(false);
   useEffect(() => { player.onLoading = setMediaLoading; return () => { player.onLoading = undefined; }; }, [player]);
@@ -1409,7 +1421,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
   // P102: a clip type's own editor fills the window: the host keeps only the program preview (a bare canvas, no
   // transform handles or transport) for the workspace to place, plus toasts.
   if (wsPl && wsDef) {
-    const wsPreview = <div className="v2-canvas-wrap v2-ws-canvas">{mediaLoading && <div className="v2-buffering" role="status" aria-live="polite" data-testid="preview-loading"><span className="v2-buffering-spin" aria-hidden="true" />Loading…</div>}<canvas ref={canvasRef} width={canvasSize.width} height={canvasSize.height} /></div>;
+    const wsPreview = <div className="v2-canvas-wrap v2-ws-canvas">{mediaLoading && <div className="v2-buffering" role="status" aria-live="polite" data-testid="preview-loading"><span className="v2-buffering-spin" aria-hidden="true" />Loading…</div>}<canvas ref={wsCanvasRef} width={canvasSize.width} height={canvasSize.height} /></div>;
     return (
       <div className={`v2-app ${mobile ? "is-mobile" : "is-desktop"} is-workspace`} data-workspace={wsPl.clipType}>
         <ClipWorkspaceHost key={wsPl.id} workspace={wsDef} engine={engine} project={project} placement={wsPl} blobs={storage.blobs} player={player} mobile={mobile} time={time} playing={playing}
