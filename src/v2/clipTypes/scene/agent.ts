@@ -17,6 +17,7 @@ import {
   newId, newSceneFromInput, ops, parseScene, presetSummary, reviewTimes, SCENE_MIME, SCENE_PALETTES, SCENE_POST_PRESETS, SCENE_PRESETS, sceneCameraDefs, sceneForAgent,
   sceneMediaRef, sceneObjectsForAgent, secondsToTicks, SET_PIECES, setSceneShots, STAGE_SPOTS, ticksToSeconds, TIMES_OF_DAY, timelineReview, validateScene, versionOfPlacement,
   emptyScene, sceneCredits, sceneLibrary, WORLD_RECIPES,
+  sceneShotLabel, sceneShotRanges, splitSceneClipIntoShots,
   sceneBrief, sceneDetail, sceneDiff, sceneObjectsSummary, sceneTemplateList, templateFromScene, templateOverridesProblem, sceneFromTemplate, SCENE_PALETTES as PALETTES, SCENE_POST_PRESETS as POSTS, TIMES_OF_DAY as TIMES,
   type TemplateOverrides, type TemplateReport,
   contrastVerdict, filmSequence, filmShot, fixLight, reviewShotText, type FilmShotInput, type FilmShotReport, type FilmSequenceInput, type ShotLine,
@@ -488,6 +489,17 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
     }
     return reviewScene(api, p, pl, asset, doc, times, checks, camera, clipId, typeof a.maxWidth === "number" ? a.maxWidth : legacy ? 1280 : 640, out);
   }
+  // P105: one timeline clip per shot (the same scene asset; saving any of them updates all of them).
+  if (name === "split_scene_shots") {
+    const ranges = sceneShotRanges(doc);
+    const r = splitSceneClipIntoShots(p, clipId, ranges);
+    if (!r.ok) return fail(r.error);
+    const changed = api.edit("Split scene into shots", (q) => { const x = splitSceneClipIntoShots(q, clipId, ranges, { ids: r.clips.slice(1), group: r.group }); if (!x.ok) throw new Error(x.error); return x.project; });
+    if (!changed) return fail("The clip could not be split.");
+    const after = api.project();
+    const clips = r.clips.map((id, i) => { const x = findClip(after, id)!; return { id, shot: sceneShotLabel(x.sceneShot!, i + 1), atSec: ticksToSeconds(x.startTicks), lengthSec: ticksToSeconds(x.durationTicks), sceneFromSec: ticksToSeconds(x.sourceInTicks) }; });
+    return { ok: true, changed, text: out({ clips, ...(r.note ? { note: r.note } : {}), next: "Each clip plays its shot of the same scene: edit the scene through any of them (every edit reaches all of them, and the clips are cut again when a shot moves); trim, reorder or add transitions per clip on the timeline." }) };
+  }
   if (!isSceneEditTool(name) && name !== "apply_scene_edits" && name !== "use_template" && name !== "film_shot") return fail(`Unknown tool ${name}.`);
   if (a.newVersion !== undefined && typeof a.newVersion !== "boolean") return fail('"newVersion" must be true or false.');
 
@@ -521,12 +533,16 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
   const s0 = session;
   const coalesce = mode === "new" && a.newVersion !== true && !!s0 && s0.assetId === asset.id && s0.clipId === clipId && s0.versionId === version.id && now - s0.at <= SCENE_SESSION_MS;
   const next = await store(blobs, asset.id, r.doc);
-  const opts = coalesce ? { mode: "replace" as const, remember: false } : { mode, versionId: next.id, seed: next, remember: a.mode !== undefined };
+  // P105: a clip split into shots: the save reaches every shot clip and re-cuts them when the shot times changed.
+  const shots = pl.sceneShot ? { shots: sceneShotRanges(r.doc) } : {};
+  const opts = coalesce ? { mode: "replace" as const, remember: false, ...shots } : { mode, versionId: next.id, seed: next, remember: a.mode !== undefined, ...shots };
   const check = clipVersion.applyMediaFromClip(api.project(), clipId, next.media, opts);
   if (!check.ok) return fail(check.error);
+  let shotNote: string | undefined;
   const changed = api.edit(`Scene: ${name}`, (q) => {
     const res = clipVersion.applyMediaFromClip(q, clipId, next.media, opts);
     if (!res.ok) throw new Error(res.error);
+    shotNote = pl.sceneShot ? (res.note ?? "").split(/(?<=\.)\s+/).filter((x) => /shot clips/.test(x)).join(" ") || undefined : undefined;
     return res.project;
   });
   if (!changed) return fail("The edit could not be saved.");
@@ -549,7 +565,7 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
     }).filter((x) => Object.keys(x).length > 2);
     extra = { edits: r.info.edits, ...(res.length ? { results: res } : {}) };
   }
-  return { ok: true, changed, text: out({ clipId, ...diffOut(sceneDiff(doc, r.doc)), ...extra, ...(r.warnings.length ? { warnings: r.warnings } : {}), version: info }) };
+  return { ok: true, changed, text: out({ clipId, ...diffOut(sceneDiff(doc, r.doc)), ...extra, ...(r.warnings.length ? { warnings: r.warnings } : {}), ...(shotNote ? { shotClips: shotNote } : {}), version: info }) };
 }
 
 // ---------------------------------------------------------------- Scene Phase 6 (#361): the shared asset library

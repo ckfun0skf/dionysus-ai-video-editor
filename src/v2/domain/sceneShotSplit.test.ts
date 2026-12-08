@@ -93,14 +93,14 @@ describe("edits reach every shot clip", () => {
     expect(r.project.assets.sc.versions[0].media.blobKey).toBe("k2");
     expect(["A", "B"].map((id) => pl(r.project, id).source.versionId)).toEqual(["v1", "v1"]);
   });
-  it("a save that moves a shot re-cuts the group in place (same stretch, first clip kept)", () => {
+  it("a save that moves a shot re-cuts the group in place (same stretch; pieces keep their ids by shot)", () => {
     const moved = sceneShotRanges(doc([{ at: 0, camera: "wide" }, { at: 3, camera: "close" }, { at: 8, camera: "wide", name: "end" }]));
     const r = cv.applyMediaFromClip(split(), "B", media("k2"), { mode: "new", versionId: "v2", shots: moved, shotIds: ["N1", "N2"] });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const g = sceneShotGroup(r.project, "g1");
     expect(g.map((x) => [x.id, x.startTicks, x.durationTicks, x.sourceInTicks, x.sceneShot?.camera])).toEqual([
-      ["A", s(2), s(3), 0, "wide"], ["N1", s(5), s(5), s(3), "close"], ["N2", s(10), s(2), s(8), "wide"],
+      ["A", s(2), s(3), 0, "wide"], ["B", s(5), s(5), s(3), "close"], ["N1", s(10), s(2), s(8), "wide"],
     ]);
     expect(g.every((x) => cv.resolvedVersionId(r.project, x).versionId === "v2")).toBe(true);
     expect(r.note).toContain("cut again");

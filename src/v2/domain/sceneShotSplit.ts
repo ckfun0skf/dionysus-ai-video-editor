@@ -172,13 +172,30 @@ export function resplitSceneGroup(project: Project, clipId: string, ranges: Scen
   const root = rootOf(project);
   const joined: Composition = { ...root, tracks: root.tracks.map((t) => (t.id !== span.track ? t : { ...t, placements: t.placements.filter((x) => !drop.has(x.id)).map((x) => (x.id === first.id ? whole : x)) })) };
   const base = withRoot(project, joined);
-  const r = splitSceneClipIntoShots(base, first.id, ranges, { ids, group });
+  const tmp = ranges.map((_, k) => `${first.id}~shot${k}`);
+  const r = splitSceneClipIntoShots(base, first.id, ranges, { ids: tmp, group });
   if (!r.ok) {
-    // Now one shot (or none) plays here: the clip stays whole, still tagged with its group.
+    // Now one shot (or none) plays here: one clip, still tagged with its group (the edited clip's id, so it stays open).
     const one = ranges.find((x) => secondsToTicks(x.from) <= whole.sourceInTicks) ?? ranges[0];
-    const tagged = one ? withRoot(base, setClip(joined, first.id, (x) => ({ ...x, sceneShot: tagOf(group, one) }))) : base;
+    const tagged = withRoot(base, setClip(joined, first.id, (x) => ({ ...x, id: clipId, ...(one ? { sceneShot: tagOf(group, one) } : {}) })));
     return { project: tagged, changed: true, note: "The shots changed: the shot clips were joined into one clip." };
   }
-  return { project: r.project, changed: true, note: `The shots changed: the shot clips were cut again (${r.clips.length} clips).` };
+  // The pieces keep the old ids where they show the same shot (clips linked to them stay), then the others in order;
+  // the clip being edited always keeps its id (on the piece now playing its old start).
+  const pieces = r.clips.map((id) => findPlacement(rootOf(r.project), id)!.placement);
+  const final: (string | undefined)[] = pieces.map(() => undefined), used = new Set<string>();
+  pieces.forEach((x, k) => { const o = span.clips.find((c) => !used.has(c.id) && c.sceneShot?.index === x.sceneShot?.index && c.sceneShot?.camera === x.sceneShot?.camera); if (o) { final[k] = o.id; used.add(o.id); } });
+  if (!used.has(clipId)) {
+    const was = f!.placement.sourceInTicks;
+    const k = Math.max(0, pieces.findIndex((x, n) => was >= x.sourceInTicks && (n === pieces.length - 1 || was < pieces[n + 1].sourceInTicks)));
+    if (final[k]) used.delete(final[k]!);
+    final[k] = clipId; used.add(clipId);
+  }
+  const spare = [...span.clips.map((c) => c.id).filter((id) => !used.has(id)), ...ids];
+  const names = final.map((id) => id ?? spare.shift() ?? newId("plc"));
+  const rename = new Map(r.clips.map((id, k) => [id, names[k]]));
+  const c = rootOf(r.project);
+  const out: Composition = { ...c, tracks: c.tracks.map((t) => (t.id !== span.track ? t : { ...t, placements: t.placements.map((x) => (rename.has(x.id) ? { ...x, id: rename.get(x.id)! } : x)) })) };
+  return { project: withRoot(r.project, out), changed: true, note: `The shots changed: the shot clips were cut again (${r.clips.length} clips).` };
 }
 

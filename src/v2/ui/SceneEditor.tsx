@@ -21,6 +21,7 @@ import {
   addLibraryAsset, addLibraryFile, addWorldPiece, particleSpec, PARTICLE_PRESETS, removeLibraryFile, sceneLibrary, setSceneWind, starterAsset, WORLD_RECIPES, worldKindOf,
   type SceneWind, type WorldRecipe,
   SCENE_SHADOW_TYPES, SCENE_STYLE_PRESETS, SCENE_STYLES, setSceneStyle, SAMPLE_SCENE,
+  sceneShotGroup, sceneShotRanges,
 } from "../domain";
 import { cmd, type Engine } from "../engine";
 import type { BlobStore } from "../ports";
@@ -348,12 +349,15 @@ export function SceneEditor(props: SceneEditorProps) {
       const next = await sceneVersion(blobs, a, w.doc);
       onPrime?.(next.media.blobKey, w.doc);
       ours.current.add(next.media.blobKey);
-      if (!engine.dispatch(cmd.addAssetVersion(a.id, next, pl.id, { mode: m, label: m === "replace" ? "Scene: replace current version" : "Scene: save as new version", remember: true }))) { setNote("The scene could not be saved."); return undefined; }
+      // P105: a clip split into shots: the save reaches every shot clip and re-cuts them when the shot times changed.
+      const shots = pl.sceneShot ? sceneShotRanges(w.doc) : undefined;
+      if (!engine.dispatch(cmd.addAssetVersion(a.id, next, pl.id, { mode: m, label: m === "replace" ? "Scene: replace current version" : "Scene: save as new version", remember: true, ...(shots ? { shots } : {}) }))) { setNote("The scene could not be saved."); return undefined; }
       const after = engine.getState().project, v = versionOfPlacement(after, findClip(after, placement.id)!);
       put({ ...w, saved: w.doc, baseKey: next.media.blobKey, baseVersionId: v?.id ?? next.id, outside: undefined, restoredFrom: undefined });
       void drafts.delete(dkey).catch(() => undefined);
       const n = after.assets[a.id]?.versions.findIndex((x) => x.id === v?.id) ?? -1;
-      const said = m === "replace" ? `Saved: replaced v${n + 1}.` : `Saved as v${n + 1}.`;
+      const g = pl.sceneShot ? sceneShotGroup(after, pl.sceneShot.group).length : 0;
+      const said = `${m === "replace" ? `Saved: replaced v${n + 1}.` : `Saved as v${n + 1}.`}${g > 1 ? ` All ${g} shot clips show it.` : ""}`;
       setNote(said);
       return said;
     } catch (e) { setNote(`Couldn't save: ${e instanceof Error ? e.message : "failed"}`); return undefined; }
@@ -435,7 +439,7 @@ export function SceneEditor(props: SceneEditorProps) {
     void r.ready.then((d) => { if (live) setViewResolved({ from: viewSource, doc: d }); });
     return () => { live = false; };
   }, [viewSource, assetFiles, project.sceneLibrary]);
-  const libraryHost = useMemo<SceneLibraryHost & { selected?: string; placement?: Placement }>(() => ({ project, engine, blobs, placement, selected: sel.kind === "object" ? sel.id : undefined }), [project, engine, blobs, sel, placement]);
+  const libraryHost = useMemo<SceneLibraryHost & { selected?: string; placement?: Placement; dirty?: boolean }>(() => ({ project, engine, blobs, placement, selected: sel.kind === "object" ? sel.id : undefined, dirty }), [project, engine, blobs, sel, placement, dirty]);
 
   if (!doc) {
     const err = loaded?.key === blobKey ? loaded?.error : undefined;
@@ -1869,7 +1873,7 @@ function ArgField({ field: f, value, objIds, onCommit }: { field: SceneArgField;
  * import with licence fields, and links to CC0 sources (downloads happen on the user's side). One undo step each.
  */
 /** Scene Phase 6 (#361): the project, engine and blob store for the asset browser (project library). */
-const SceneLibraryContext = createContext<(SceneLibraryHost & { selected?: string; placement?: Placement }) | undefined>(undefined);
+const SceneLibraryContext = createContext<(SceneLibraryHost & { selected?: string; placement?: Placement; dirty?: boolean }) | undefined>(undefined);
 const RECIPE_LABEL: Record<WorldRecipe, string> = { terrain: "Terrain", forest: "Forest", trees: "Trees", grass: "Grass", flowers: "Flowers", bushes: "Bushes", rocks: "Rocks", reeds: "Reeds", stream: "Stream", pond: "Pond", fireflies: "Fireflies", dust: "Dust motes", rain: "Rain", snow: "Snow", embers: "Embers" };
 const SCATTER_RECIPE: Record<string, WorldRecipe> = { tree: "trees", grass: "grass", bush: "bushes", rock: "rocks" };
 const LICENSES = ["CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "other"];

@@ -96,6 +96,7 @@ import { type Sticker } from "./libraryItems";
 import { text as textDomain } from "../domain";
 import { canChromaKey, CHROMA_DEFAULT, hasSound } from "../domain";
 import { codePresetId, codeRoleOf, promote } from "../domain";
+import { sceneShotRanges, splitSceneClipIntoShots as sceneShotSplit } from "../domain";
 import { AudioFxPanel, ChromaKeyPanel, VolumeCurve } from "./SoundAndKey";
 import { SpatialPad } from "./SpatialPad";
 import { mediaKey } from "./useMedia";
@@ -530,6 +531,17 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
   };
   const cut = () => { if (!sel.length) return; clipboard.current = edit.copyClips(comp, sel); setHasClip(true); engine.dispatch(cmd.deleteClips(sel, ripple)); setToast(`Cut ${sel.length} clip${sel.length > 1 ? "s" : ""} — ${MOD} V to paste`); setSel([]); setMultiMode(false); };
   const split = useCallback(() => { if (selectedId) engine.dispatch(cmd.splitPlacement(selectedId, Math.round(player.time))); }, [engine, player, selectedId]);
+  /** P105: cut a 3D scene clip into one clip per shot (its stored scene's shots). */
+  const splitShots = useCallback(async (id: string) => {
+    const p = engine.getState().project, pl = findPlacement(p.compositions[p.rootCompositionId], id)?.placement;
+    const key = pl ? versionOfPlacement(p, pl)?.media.blobKey : undefined;
+    const doc = key ? await player.readSceneDoc(key) : null;
+    if (!pl || !doc) { setToast("This scene can't be read, so it can't be split into shots."); return; }
+    const r = sceneShotSplit(engine.getState().project, id, sceneShotRanges(doc));
+    if (!r.ok) { setToast(r.error); return; }
+    engine.dispatch(cmd.splitSceneShots(id, sceneShotRanges(doc), r.clips.slice(1)));
+    setToast(`Split into ${r.clips.length} shot clips. Editing the scene updates all of them.${r.note ? ` ${r.note}` : ""}`);
+  }, [engine, player]);
   // V2-113: tap selection is forgiving — every element has at least a 48px hit box, near-misses
   // (24px on touch) count, the smallest wins, and tapping the same spot again cycles through overlaps.
   // Empty space deselects, then toggles play.
@@ -1389,6 +1401,7 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
       ...(canAdjustRange(p) && sel.length <= 1 ? [{ label: "Adjust range…", icon: "⇔", shortcut: "Alt+drag", onSelect: () => { selectClip(p.id); setRangeFor({ id: p.id }); } }] : []),
       ...(canReplaceAsset(p) && sel.length <= 1 ? [{ label: "Replace asset…", icon: "⇄", onSelect: () => { selectClip(p.id); setRangeFor({ id: p.id, picker: true }); } }, "sep" as const] : []),
       { label: "Split at playhead", icon: "✂", shortcut: "S", disabled: !inside || sel.length > 1, onSelect: () => engine.dispatch(cmd.splitPlacement(p.id, t)) },
+      ...(p.clipType === "scene" && sel.length <= 1 ? [{ label: "Split into shots", icon: "✂", onSelect: () => void splitShots(p.id) }] : []),
       { label: "Trim start to playhead", icon: "trim-start", shortcut: "Q", disabled: !inside, onSelect: () => trimToPlayhead("left") },
       { label: "Trim end to playhead", icon: "trim-end", shortcut: "W", disabled: !inside, onSelect: () => trimToPlayhead("right") },
       "sep",

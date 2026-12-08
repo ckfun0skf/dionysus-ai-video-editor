@@ -9,8 +9,10 @@
 import { useMemo, useState } from "react";
 import {
   filmSequence, filmShot, findPlacement, newId, ops, parseShotLine, SCENE_MIME, sceneMediaRef, sceneTemplateList, secondsToTicks,
+  sceneShotGroup, sceneShotLabel, sceneShotRanges, splitSceneClipIntoShots,
   type AssetVersion, type FilmShotReport, type Placement, type Project, type SceneDoc,
 } from "../domain";
+import { cmd } from "../engine";
 import { Ic } from "./Icon";
 import { ConfirmDialog } from "./Timeline";
 import type { SceneLibraryHost } from "./SceneAssetBrowser";
@@ -23,7 +25,7 @@ export function shotSummary(r: FilmShotReport): string {
   return [`Filmed: ${r.made} Shots: ${r.shots}.`, r.fixed.length ? `Fixed: ${r.fixed.join(" ")}` : "", r.open.length ? `Still open: ${r.open.join(" ")}` : "The review found nothing to fix.", r.skipped?.length ? `Skipped: ${r.skipped.join(" ")}` : ""].filter(Boolean).join(" ");
 }
 
-export function SceneShotSection({ doc, edit, host, all, sample = false }: { doc: SceneDoc; edit: Edit; host?: SceneLibraryHost & { placement?: Placement }; all: boolean; /** P104: the untouched sample scene: a place is picked by default and it is replaced without asking. */ sample?: boolean }) {
+export function SceneShotSection({ doc, edit, host, all, sample = false }: { doc: SceneDoc; edit: Edit; host?: SceneLibraryHost & { placement?: Placement; dirty?: boolean }; all: boolean; /** P104: the untouched sample scene: a place is picked by default and it is replaced without asking. */ sample?: boolean }) {
   const lib = host?.project.sceneLibrary;
   const templates = useMemo(() => sceneTemplateList(lib), [lib]);
   const [tpl, setTpl] = useState(doc.objects.length && !sample ? THIS_SCENE : templates[0].id);
@@ -87,7 +89,28 @@ export function SceneShotSection({ doc, edit, host, all, sample = false }: { doc
     setNote(ok ? `Filmed ${made.length} shots after this clip (one set and cast, each starting where the last ended): ${r.shots.map((s, i) => `${i + 1}. ${s.report.shots}`).join("; ")}.${open ? ` ${open} problem${open === 1 ? "" : "s"} still open.` : " The review found nothing to fix."}` : "Couldn't add the shots.");
   };
 
+  // P105: one timeline clip per shot (the same scene asset; saving updates every piece).
+  const ranges = useMemo(() => sceneShotRanges(doc), [doc]);
+  const here = host?.placement && findPlacement(host.project.compositions[host.project.rootCompositionId], host.placement.id)?.placement;
+  const group = here?.sceneShot ? sceneShotGroup(host!.project, here.sceneShot.group) : [];
+  const splitShots = () => {
+    if (!host || !here) return;
+    const r = splitSceneClipIntoShots(host.project, here.id, ranges);
+    if (!r.ok) { setNote(r.error); return; }
+    const ok = host.engine.dispatch(cmd.splitSceneShots(here.id, ranges, r.clips.slice(1)));
+    setNote(ok ? `Split into ${r.clips.length} shot clips on the timeline. Each plays its shot of this scene; saving the scene updates all of them.${r.note ? ` ${r.note}` : ""}` : "Couldn't split the clip.");
+  };
+  const shotClips = here && ranges.length > 1 && <div className="v2-sed-shotclips" data-testid="scene-shot-clips">
+    <h5><Ic g="✂" size={14} /> Shot clips on the timeline</h5>
+    {group.length > 1
+      ? <p className="v2-abnote">This clip plays {sceneShotLabel(here.sceneShot!, group.findIndex((x) => x.id === here.id) + 1)}, one of {group.length} shot clips of this scene. Saving the scene updates all of them, and cuts them again when a shot moves.</p>
+      : <p className="v2-abnote">{ranges.length} shots: {ranges.map((r, i) => sceneShotLabel(r, i + 1)).join(" / ")}. Split the clip so each shot is its own clip on the timeline (trim, reorder or add a transition per shot); saving the scene still updates all of them.</p>}
+    {group.length <= 1 && <button type="button" className="v2-btn" data-testid="scene-split-shots" disabled={!!host?.dirty} title={host?.dirty ? "Save the scene first: the shot clips play the saved scene" : "Cut this clip at every shot start"} onClick={splitShots}>
+      <Ic g="✂" size={16} /> Split into shot clips</button>}
+  </div>;
+
   return <div className="v2-sed-template" data-testid="scene-shot">
+    {shotClips}
     {all && <h5><Ic g="camera" size={14} /> Film a shot</h5>}
     <p className="v2-abnote">Describe the shot in words: it is staged, lit, blocked, filmed and reviewed in one step.</p>
     <label className="v2-sed-field"><span>Set</span>

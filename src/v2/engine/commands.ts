@@ -506,11 +506,12 @@ export const duplicateClips = (ids: string[], newIds: string[]): Command => ({
 });
 
 /** Add a new version to an asset, select it, and pin one placement at it (e.g. after editing an HTML clip). Undo restores both. */
-export const addAssetVersion = (assetId: string, version: AssetVersion, placementId?: string, opts: { mode?: clipVersion.VersionSaveMode; label?: string; remember?: boolean } = {}): Command => ({
+export const addAssetVersion = (assetId: string, version: AssetVersion, placementId?: string, opts: { mode?: clipVersion.VersionSaveMode; label?: string; remember?: boolean; shots?: SceneShotRange[] } = {}): Command => ({
   label: opts.label ?? (opts.mode === "replace" ? "Replace current version" : "Edit HTML clip"),
   apply: (p) => {
     if (placementId) {
-      const r = clipVersion.applyMediaFromClip(p, placementId, version.media, { mode: opts.mode ?? "new", versionId: version.id, seed: version, remember: opts.remember ?? true });
+      // P105: `shots` re-cuts a scene split into shots when the save changed its shot times.
+      const r = clipVersion.applyMediaFromClip(p, placementId, version.media, { mode: opts.mode ?? "new", versionId: version.id, seed: version, remember: opts.remember ?? true, ...(opts.shots ? { shots: opts.shots } : {}) });
       if (!r.ok) throw new Error(r.error);
       return r.project;
     }
