@@ -9,6 +9,7 @@ import { TICKS_PER_SECOND } from "./time";
 import { MIN_DURATION_TICKS, mainTrack } from "./ops";
 import { storyTargetOf } from "./slip";
 import { addStoryVersion, setVersionTrim, type VersionTrim } from "./storyboard";
+import { resplitSceneGroup, type SceneShotRange } from "./sceneShotSplit";
 
 const rootOf = (p: Project) => p.compositions[p.rootCompositionId];
 const sec = (t: number) => Math.round((t / TICKS_PER_SECOND) * 100) / 100;
@@ -153,7 +154,11 @@ export function versionSaveModeOf(p: Project): VersionSaveMode {
   return p.settings.versionSaveMode === "replace" ? "replace" : "new";
 }
 
-export type ApplyMediaOpts = { versionId?: string; fit?: FitChoice; inSec?: number; ripple?: boolean; mode?: VersionSaveMode; seed?: AssetVersion; remember?: boolean };
+/**
+ * P105: `shots` (a 3D scene's shot ranges after the edit) re-cuts the clip's scene-shot group when the shot times
+ * changed (domain/sceneShotSplit.ts); `shotIds` names new pieces.
+ */
+export type ApplyMediaOpts = { versionId?: string; fit?: FitChoice; inSec?: number; ripple?: boolean; mode?: VersionSaveMode; seed?: AssetVersion; remember?: boolean; shots?: SceneShotRange[]; shotIds?: string[] };
 
 export type ApplyMediaResult =
   | { ok: true; project: Project; note?: string; dropKeys?: string[]; otherCount?: number; mode: VersionSaveMode }
@@ -419,7 +424,12 @@ export function addAssetVersionFromClip(p: Project, clipId: string, media: Media
     media,
     provenance: { source: "import", inputs: [] },
   };
-  const siblings = placementsOfAsset(p, asset.id).filter((pl) => pl.id !== clipId).map((s) => ({
+  // P105: the other pieces of a scene split into shots that show what this clip shows move to the new version with it.
+  const group = f.placement.sceneShot?.group, shownNow = resolvedVersionId(p, f.placement).versionId;
+  const together = (s: Placement) => !!group && s.sceneShot?.group === group && resolvedVersionId(p, s).versionId === shownNow;
+  const all = placementsOfAsset(p, asset.id).filter((pl) => pl.id !== clipId);
+  const followers = all.filter(together);
+  const siblings = all.filter((s) => !together(s)).map((s) => ({
     id: s.id, shown: s.source.versionId, pin: s.versionId, sourceInTicks: s.sourceInTicks, durationTicks: s.durationTicks,
   }));
   let next: Project = {
@@ -432,13 +442,22 @@ export function addAssetVersionFromClip(p: Project, clipId: string, media: Media
     next = setClipVersion(next, s.id, pinTo).project;
     next = applyVersionToClip(next, s.id, pinTo, { sourceInTicks: s.sourceInTicks, durationTicks: s.durationTicks });
   }
+  for (const s of followers) {
+    next = mapClip(next, s.id, (x) => (x.versionId ? { ...x, versionId: version.id } : x));
+    next = applyVersionToClip(next, s.id, version.id, { sourceInTicks: s.sourceInTicks, durationTicks: s.durationTicks });
+  }
   const fitted = applyFitToClip(next, clipId, version.id, f.placement, media, opts);
   return { ok: true, project: withSaveMode(fitted.project, "new", opts.remember), note: fitted.note, mode: "new" };
 }
 
 /** Add or replace a take from a timeline clip (storyboard-linked or standalone). */
 export function applyMediaFromClip(p: Project, clipId: string, media: MediaRef, opts: ApplyMediaOpts = {}): ApplyMediaResult {
-  if (opts.mode === "replace") return replaceCurrentVersion(p, clipId, media, opts);
-  if (storyTargetOf(p, clipId)) return addStoryVersionFromClip(p, clipId, media, { ...opts, mode: "new" });
-  return addAssetVersionFromClip(p, clipId, media, { ...opts, mode: "new" });
+  const r = opts.mode === "replace" ? replaceCurrentVersion(p, clipId, media, opts)
+    : storyTargetOf(p, clipId) ? addStoryVersionFromClip(p, clipId, media, { ...opts, mode: "new" })
+      : addAssetVersionFromClip(p, clipId, media, { ...opts, mode: "new" });
+  if (!r.ok || !opts.shots) return r;
+  // P105: a scene split into shots is cut again when the save changed its shot times.
+  const s = resplitSceneGroup(r.project, clipId, opts.shots, opts.shotIds);
+  if (!s.changed && !s.note) return r;
+  return { ...r, project: s.project, note: [r.note, s.note].filter(Boolean).join(" ") || undefined };
 }

@@ -204,6 +204,11 @@ export interface Placement {
   versionId?: string;
   /** P84: a plugin clip's params (`clipType` is the plugin id, `x-…`); kept as is when the plugin is missing. */
   plugin?: PluginClipData;
+  /**
+   * P105: a piece of a 3D scene clip split into shots (domain/sceneShotSplit.ts): its split group and the shot it
+   * plays. The group's pieces move to a new scene version together and are cut again when the shot times change.
+   */
+  sceneShot?: import("./sceneShotSplit").SceneShotTag;
 }
 
 /** Placeholder source of text clips: they reference no asset. */

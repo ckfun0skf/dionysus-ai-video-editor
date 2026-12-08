@@ -78,6 +78,7 @@ export * from "./glb";
 export * from "./sceneEdit";
 export * from "./sceneRetime";
 export * from "./sceneGizmo";
+export * from "./sceneShotSplit";
 export * from "./sceneAgent";
 export * from "./sceneScriptCode";
 export * from "./sceneScript";
