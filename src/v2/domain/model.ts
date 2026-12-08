@@ -52,6 +52,11 @@ export interface MediaRef {
   role?: "effect" | "transition";
   /** #347: audio made from a clip: the project sampler packs (`Project.samplerPacks` ids) its clip plays. */
   samplerPacks?: string[];
+  /**
+   * P110: a 3D scene version: the asset ids its `assets` refer to (built-in and project library ids), written when the
+   * version is stored. Absent on versions stored before P110: "in use" checks read those scenes instead.
+   */
+  sceneAssets?: string[];
 }
 
 /** P18: an audio version taken from a video's audio track, `inSec`..`outSec` seconds into that video. */

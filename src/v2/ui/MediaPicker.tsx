@@ -43,7 +43,7 @@ const fmtDur = (ticks?: number) => { if (!ticks) return ""; const s = Math.round
  * has Upload (from the device) and the project's own media of that kind (thumbnails, durations); Code also has Create
  * (a new clip in the Code Editor). Multi-select across tabs, numbered in pick order, then Add.
  */
-export function MediaPicker({ title, onAdd, onClose, media = [], only, initialTab, pluginsTab, onCreateCode, onCreateScene, onCreateAudio, loadMedia, onAddFromVideo, onTimeline, probeAudio, onUploadVideo, onDiscardVideo, onAddBlank, onCreateAudioAi, packs, lead, confirmLabel = "Add" }: {
+export function MediaPicker({ title, onAdd, onClose, media = [], only, initialTab, pluginsTab, models, onCreateCode, onCreateScene, onCreateAudio, loadMedia, onAddFromVideo, onTimeline, probeAudio, onUploadVideo, onDiscardVideo, onAddBlank, onCreateAudioAi, packs, lead, confirmLabel = "Add" }: {
   title: string; onAdd: (p: Picked) => void; onClose: () => void; media?: ProjectMedia[];
   /** Shown under the title (insert-after explains the ripple). */ lead?: string;
   /** Footer button. Defaults to "Add". */ confirmLabel?: string;
@@ -62,6 +62,7 @@ export function MediaPicker({ title, onAdd, onClose, media = [], only, initialTa
   /** P18: audio-track probe for From Video tiles (tests). */ probeAudio?: (b: Blob) => Promise<boolean | undefined>;
   /** P18: whether a video asset has clips on the timeline (offers "Mute original video clip"). */ onTimeline?: (assetId: string) => boolean;
   /** P86: the Plugins tab's body; `done` closes the picker. The tab shows when this is given. */ pluginsTab?: (done: () => void) => React.ReactNode;
+  /** P110: the 3D tab's 3D models section (the project's models: import, search, details). */ models?: React.ReactNode;
 }) {
   const [preview, setPreview] = useState<ProjectMedia>();
   const tabs: PickerTab[] = only === "audio" ? (onAddFromVideo ? ["audio", "fromVideo"] : ["audio"]) : ["video", "photo", ...(onCreateScene ? ["scene" as const] : []), "code", "stickers", ...(pluginsTab ? ["plugins" as const] : [])];
@@ -196,10 +197,11 @@ export function MediaPicker({ title, onAdd, onClose, media = [], only, initialTa
                 </div>
               </>
             )}
-            <h4 className="v2-pick-section">In this project</h4>
+            <h4 className="v2-pick-section">{tab === "scene" ? "3D scenes in this project" : "In this project"}</h4>
             {mine.length === 0 ? <p className="v2-muted v2-picker-empty">{spec.empty}</p> : (
               <div className="v2-picker-grid" data-testid="project-media">{mine.map(tile)}</div>
             )}
+            {tab === "scene" && models}
           </>
         ) : tab === "plugins" && pluginsTab ? (
           pluginsTab(close)

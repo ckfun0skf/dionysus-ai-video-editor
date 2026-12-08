@@ -897,6 +897,47 @@ with its light edge, softness, shadow colour and face shading, **Painted texture
 **Agent tools**: `set_scene_world { style, shadows }`, `set_scene_light { halo }`, `set_scene_object { props: { style,
 material: { type: "cel", … } } }`, `use_template { style }`, `film_shot { style }`, `film_sequence { style }`.
 
+## 3D models in the project media library (P110)
+
+Nothing new in the scene format: scenes keep referring to project models by id through `assets` (Phase 6), and a
+scene with embedded `files` or a per-scene `library` draws exactly as before.
+
+**A media kind.** The project's 3D models — a GLB, a glTF with its `.bin` and textures (packed into one GLB at
+import), a VRM character, an animation-only GLB — are the file entries of the project library
+(`Project.sceneLibrary`, kinds `model` / `character` / `animation`), shown in the **3D tab** of the desktop asset
+browser and of the phone's **Add media** picker (`ui/ProjectModels.tsx`): Import model (with licence, author and
+source; the same file again is reused, by content hash), search (title, tags, file and clip names), filters (props,
+characters, animations, rigged, with clips), details (summary, clips, licence, the scenes and saved blocks that use
+it), **New 3D scene with it** and **Delete**. Entries gain optional fields (schema 3.1 unchanged; older builds ignore
+them):
+
+| Field | Meaning |
+|---|---|
+| `model` | read once at import (`domain/sceneModels.ts`): `format` (glb / gltf / vrm), `bounds` [x, y, z] m, `rig` (humanoid — a VRM or bones that map onto the humanoid, so the character acts; skinned; none), `vrm` ("0" / "1"), `bones`, `missingBones` (an almost-humanoid rig), `clips` [{ name, length }], `meshes`, `nodes`, `triangles`, `materials`, `textures` |
+| `thumbKey` | a 256 px PNG thumbnail rendered once at import (three.js), stored with the project; models imported earlier get one rendered on first show |
+| `file.hash` | the file's content hash: one file is stored once |
+
+The kind follows the metadata (a humanoid with meshes is a character, clips without meshes an animation) unless the
+user picks another. A character's suggested `size` is its height; an animation's first clip is its `clip`.
+
+**Who uses a model.** Each scene version stored from P110 on records the asset ids its `assets` refer to
+(`MediaRef.sceneAssets`); versions stored earlier are read once from their blobs. A model is in use while any version
+of any scene, or a saved character / location / rig / template, refers to it. Delete warns with the scenes and blocks
+that use it (**Delete anyway** is one undo step; those scenes then show the file as missing), Clean up project offers
+only models nothing uses (none while a scene can't be read), and project export carries each model and its thumbnail
+once (blob GC keeps both).
+
+**Moving embedded models.** Scene › World › Asset library shows **Move to project library** when a scene embeds
+`.glb` / `.vrm` files: each distinct file becomes a project model with the credit the scene's `library` gave it (a
+file already in the library is reused), and the scene refers to it under the **same file name**, so objects, scatters
+and clips that name the file are untouched and the scene draws the same bytes — deterministic as before. One project
+undo step for the library, one scene step for the scene. Agent: `move_to_project_library { clipId, files? }`.
+
+**Agent**: `list_project_models`, `import_model` (files { url } / { name, dataUrl } and a licence — only what the user
+gave or chose; never third-party downloads without the user's OK), `delete_model` (refused while in use unless
+`force`), `new_scene_with_models`; `use_asset` places a model in a scene by id or title; `save_asset { remove }` is
+refused while in use unless `force`; `list_unused_assets` / `delete_assets` include `models`.
+
 ## Validation
 
 `validateScene` reports errors and warnings with JSON paths (`events[3].args.value: must be [x, y, z] numbers.`):

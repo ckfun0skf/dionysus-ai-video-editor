@@ -72,8 +72,16 @@ export function glbSizeOfDataUrl(url: string): [number, number, number] | undefi
   if (sizeCache.has(url)) return sizeCache.get(url) ?? undefined;
   const bytes = dataUrlToBytes(url);
   const j = bytes ? glbJson(bytes) : undefined;
-  let out: [number, number, number] | null = null;
-  if (j) {
+  const out = j ? glbSizeFromJson(j) ?? null : null;
+  if (sizeCache.size >= 32) sizeCache.delete(sizeCache.keys().next().value as string);
+  sizeCache.set(url, out);
+  return out ?? undefined;
+}
+
+/** P110: a glTF's size [x, y, z] from its JSON (see glbSizeOfDataUrl). */
+export function glbSizeFromJson(j: Record<string, unknown>): [number, number, number] | undefined {
+  let out: [number, number, number] | undefined;
+  {
     const arr = (v: unknown) => (Array.isArray(v) ? v : []);
     const nodes = arr(j.nodes), meshes = arr(j.meshes), accessors = arr(j.accessors);
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
@@ -100,9 +108,7 @@ export function glbSizeOfDataUrl(url: string): [number, number, number] | undefi
     for (const r of roots) if (typeof r === "number") visit(r, [0, 0, 0], [1, 1, 1], 0);
     if (min.every(Number.isFinite) && max.every(Number.isFinite)) out = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
   }
-  if (sizeCache.size >= 32) sizeCache.delete(sizeCache.keys().next().value as string);
-  sizeCache.set(url, out);
-  return out ?? undefined;
+  return out;
 }
 
 export function glbInfoOfDataUrl(url: string): GlbInfo | undefined {
@@ -112,4 +118,70 @@ export function glbInfoOfDataUrl(url: string): GlbInfo | undefined {
   if (infoCache.size >= 16) infoCache.delete(infoCache.keys().next().value as string);
   infoCache.set(url, info);
   return info ?? undefined;
+}
+
+// ---------------------------------------------------------------- P110: glTF → GLB, content hash
+
+const pad4 = (n: number) => (n + 3) & ~3;
+const baseName = (u: string) => { let s = u; try { s = decodeURIComponent(u); } catch { /* keep */ } return s.replace(/[?#].*$/, "").split(/[\/]/).pop() ?? s; };
+const IMAGE_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", ktx2: "image/ktx2" };
+
+/**
+ * P110: pack a `.gltf` (JSON) and its resources (buffers and images by file name, or data: URIs inside it) into one
+ * binary glTF, so a model is one file in the project library. Missing resources are named in the error.
+ */
+export function packGltf(gltfText: string, resources: Record<string, Uint8Array> = {}): { bytes: Uint8Array } | { error: string; missing?: string[] } {
+  let j: Record<string, unknown>;
+  try { const v: unknown = JSON.parse(gltfText); if (!isObj(v)) return { error: "The .gltf is not a glTF JSON object." }; j = structuredClone(v); } catch { return { error: "The .gltf is not valid JSON." }; }
+  const byName = new Map(Object.entries(resources).map(([k, v]) => [baseName(k).toLowerCase(), v]));
+  const missing: string[] = [];
+  const read = (uri: string): Uint8Array | undefined => {
+    if (uri.startsWith("data:")) return dataUrlToBytes(uri);
+    const hit = byName.get(baseName(uri).toLowerCase());
+    if (!hit) missing.push(baseName(uri));
+    return hit;
+  };
+  const buffers = Array.isArray(j.buffers) ? j.buffers : [];
+  const chunks: Uint8Array[] = [];
+  const offsets: number[] = [];
+  let total = 0;
+  const append = (b: Uint8Array) => { const at = total; chunks.push(b); total = pad4(total + b.length); return at; };
+  for (const b of buffers) {
+    const uri = isObj(b) && typeof b.uri === "string" ? b.uri : undefined;
+    const bytes = uri ? read(uri) : new Uint8Array(isObj(b) && typeof b.byteLength === "number" ? b.byteLength : 0);
+    offsets.push(append(bytes ?? new Uint8Array(0)));
+  }
+  const views = Array.isArray(j.bufferViews) ? j.bufferViews : [];
+  for (const v of views) if (isObj(v) && typeof v.buffer === "number") { v.byteOffset = (typeof v.byteOffset === "number" ? v.byteOffset : 0) + (offsets[v.buffer] ?? 0); v.buffer = 0; }
+  for (const img of Array.isArray(j.images) ? j.images : []) {
+    if (!isObj(img) || typeof img.uri !== "string") continue;
+    const bytes = read(img.uri);
+    if (!bytes) continue;
+    const mime = img.uri.startsWith("data:") ? (/^data:([^;,]+)/.exec(img.uri)?.[1] ?? "image/png") : IMAGE_MIME[/\.([a-z0-9]+)$/i.exec(baseName(img.uri))?.[1]?.toLowerCase() ?? ""] ?? "image/png";
+    const at = append(bytes);
+    views.push({ buffer: 0, byteOffset: at, byteLength: bytes.length });
+    img.bufferView = views.length - 1; img.mimeType = mime; delete img.uri;
+  }
+  if (missing.length) return { error: `The .gltf needs ${[...new Set(missing)].join(", ")}: choose those files together with it.`, missing: [...new Set(missing)] };
+  if (views.length) j.bufferViews = views;
+  if (total) j.buffers = [{ byteLength: total }]; else delete j.buffers;
+  const bin = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) { bin.set(c, at); at = pad4(at + c.length); }
+  const json = new TextEncoder().encode(JSON.stringify(j));
+  const jsonLen = pad4(json.length), binLen = total;
+  const out = new Uint8Array(12 + 8 + jsonLen + (binLen ? 8 + binLen : 0));
+  const view = new DataView(out.buffer);
+  view.setUint32(0, GLB_MAGIC, true); view.setUint32(4, 2, true); view.setUint32(8, out.length, true);
+  view.setUint32(12, jsonLen, true); view.setUint32(16, JSON_CHUNK, true);
+  out.set(json, 20); out.fill(0x20, 20 + json.length, 20 + jsonLen);
+  if (binLen) { view.setUint32(20 + jsonLen, binLen, true); view.setUint32(24 + jsonLen, 0x004e4942, true); out.set(bin, 28 + jsonLen); }
+  return { bytes: out };
+}
+
+/** P110: a content hash of a file (two FNV-1a passes and the length), so the same file is stored once. */
+export function contentHash(bytes: Uint8Array): string {
+  let a = 0x811c9dc5, b = 0x01000193 ^ bytes.length;
+  for (let i = 0; i < bytes.length; i++) { a = Math.imul(a ^ bytes[i], 0x01000193) >>> 0; b = Math.imul(b ^ bytes[i] ^ (i & 0xff), 0x5bd1e995) >>> 0; }
+  return `${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}-${bytes.length.toString(36)}`;
 }

@@ -2188,3 +2188,20 @@ select.v2-tp-field { -webkit-appearance: none; appearance: none; padding-right: 
 .v2-sed-field textarea { width: 100%; box-sizing: border-box; min-height: 64px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: #0000002a; color: var(--text); font: 14px/1.4 system-ui; resize: vertical; }
 .v2-app .v2-sed-shot { border: 1px solid #5ad1c866; background: #5ad1c822; color: var(--text); padding: 0 4px; text-align: left; display: inline-flex; align-items: center; gap: 3px; }
 .v2-sed-shotstrip .v2-sed-corner { overflow: hidden; padding-left: 8px; color: var(--muted); }
+/* P110: 3D models in the project media library (ui/ProjectModels.tsx): picker 3D tab (phone) and asset browser 3D tab (desktop). */
+.v2-models { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.v2-models-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.v2-models-head .v2-btn { min-height: 44px; }
+.v2-models .v2-asset-filters { flex-wrap: wrap; }
+.v2-models .v2-asset-filters .v2-btn { min-height: 44px; }
+.v2-models.is-panel .v2-picker-grid { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
+.v2-pick-tile.kind-model { background: radial-gradient(circle at 50% 35%, #ffffff14, transparent 65%), var(--surface-2, #2a2a2e); }
+.v2-pick-tile.kind-model img { object-fit: contain; }
+.v2-model-uses { position: absolute; right: 4px; top: 4px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--accent, #4fa3ff); color: #000; font: 600 11px/18px system-ui; font-style: normal; text-align: center; }
+.v2-model-details { border: 1px solid var(--line, #333); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: #00000022; }
+.v2-model-details-head { display: grid; grid-template-columns: 72px 1fr auto; gap: 10px; align-items: start; }
+.v2-model-details-head > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.v2-model-details-head small { overflow-wrap: anywhere; }
+.v2-model-big { width: 72px; height: 72px; border-radius: 8px; object-fit: contain; background: var(--surface-2, #2a2a2e); }
+.v2-model-details .v2-btn { min-height: 44px; }
+.v2-model-confirm { border: 1px solid #d9363666; border-radius: 8px; padding: 8px; background: #d936361a; }

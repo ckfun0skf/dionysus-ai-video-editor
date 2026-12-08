@@ -20,6 +20,7 @@ import {
   sceneBrief, sceneDetail, sceneDiff, sceneObjectsSummary, sceneTemplateList, templateFromScene, templateOverridesProblem, sceneFromTemplate, SCENE_PALETTES as PALETTES, SCENE_POST_PRESETS as POSTS, TIMES_OF_DAY as TIMES,
   type TemplateOverrides, type TemplateReport,
   contrastVerdict, filmSequence, filmShot, fixLight, reviewShotText, type FilmShotInput, type FilmShotReport, type FilmSequenceInput, type ShotLine,
+  libraryAssetUsers, moveEntry, planMoveToLibrary, scanSceneRefs, usageText,
   blockFromScene, projectAssetId, projectAssetProblem, removeProjectSceneAsset, sceneAssetCredits, searchSceneAssets, setProjectSceneAsset, SCENE_ASSET_KINDS,
   type AssetVersion, type Placement, type Project, type ProjectSceneAsset, type SceneAssetKind, type SceneCheck, type SceneDoc, type StageBrief,
 } from "../../domain";
@@ -131,7 +132,7 @@ function findClip(p: Project, id: string): Placement | undefined {
 async function store(blobs: NonNullable<ClipAgentApi["blobs"]>, assetId: string, doc: SceneDoc): Promise<AssetVersion> {
   const id = newId("ver"), blobKey = `${assetId}/${id}`;
   await blobs.put(blobKey, new Blob([JSON.stringify(doc, null, 2)], { type: SCENE_MIME }));
-  return { id, createdAt: new Date().toISOString(), media: sceneMediaRef(blobKey), provenance: { source: "import", inputs: [] } };
+  return { id, createdAt: new Date().toISOString(), media: sceneMediaRef(blobKey, doc), provenance: { source: "import", inputs: [] } };
 }
 
 /** Add a scene clip holding `doc` on the main track (one undo step) and open the editing session on its first version. */
@@ -321,13 +322,13 @@ async function filmSequenceTool(a: Record<string, unknown>, api: ClipAgentApi, b
   }
   const review = open.length ? `${open.length} problem${open.length === 1 ? "" : "s"} left (open).` : `Clean: every shot checked in words${measured ? `, light measured on ${measured} frames` : ""}; continuity carried from shot to shot.`;
   if (slots) {
-    const keys: { slotId: string; key: string; versionId: string }[] = [];
+    const keys: { slotId: string; key: string; versionId: string; doc: SceneDoc }[] = [];
     for (const [i, s] of slots.entries()) {
       const versionId = newId("ver"), key = `${s.assetId ?? newId("ast")}/${versionId}`;
       await blobs.put(key, new Blob([JSON.stringify(docs[i], null, 2)], { type: SCENE_MIME }));
-      keys.push({ slotId: s.slotId, key, versionId });
+      keys.push({ slotId: s.slotId, key, versionId, doc: docs[i] });
     }
-    const changed = api.edit("AI: film storyboard sequence", (q) => keys.reduce((acc, k) => board.addStoryVersion(acc, { slot: k.slotId }, sceneMediaRef(k.key), { versionId: k.versionId }), q));
+    const changed = api.edit("AI: film storyboard sequence", (q) => keys.reduce((acc, k) => board.addStoryVersion(acc, { slot: k.slotId }, sceneMediaRef(k.key, k.doc), { versionId: k.versionId }), q));
     if (!changed) return fail("The sequence could not be stored.");
     return { ok: true, changed, text: out({ storyboardShots: slots.map((s) => s.shotId), shots: lines, ...(fixes ? { fixes } : {}), ...(open.length ? { open } : {}), review, next: "Send the storyboard to the timeline (or update it) to get the scene clips." }) };
   }
@@ -365,7 +366,7 @@ async function draftFromShot(a: Record<string, unknown>, api: ClipAgentApi, blob
   if (errors.length) return fail(`The draft would not be valid: ${errors.slice(0, 4).map((i) => `${i.path}: ${i.message}`).join(" ")}`);
   const versionId = newId("ver"), key = `${slot.assetId ?? newId("ast")}/${versionId}`;
   await blobs.put(key, new Blob([JSON.stringify(merged.doc, null, 2)], { type: SCENE_MIME }));
-  const changed = api.edit(prev ? "AI: regenerate scene draft" : "AI: draft scene", (q) => board.addStoryVersion(q, { slot: slot.id }, sceneMediaRef(key), { versionId }));
+  const changed = api.edit(prev ? "AI: regenerate scene draft" : "AI: draft scene", (q) => board.addStoryVersion(q, { slot: slot.id }, sceneMediaRef(key, merged.doc), { versionId }));
   if (!changed) return fail("The draft could not be stored.");
   return { ok: true, changed, text: json({
     slotId: slot.id, ...(shot ? { shotId: shot.id } : {}), versionId, merged: !!prev, kept: merged.kept, added: merged.added,
@@ -488,7 +489,7 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
     }
     return reviewScene(api, p, pl, asset, doc, times, checks, camera, clipId, typeof a.maxWidth === "number" ? a.maxWidth : legacy ? 1280 : 640, out);
   }
-  if (!isSceneEditTool(name) && name !== "apply_scene_edits" && name !== "use_template" && name !== "film_shot") return fail(`Unknown tool ${name}.`);
+  if (!isSceneEditTool(name) && name !== "apply_scene_edits" && name !== "use_template" && name !== "film_shot" && name !== "move_to_project_library") return fail(`Unknown tool ${name}.`);
   if (a.newVersion !== undefined && typeof a.newVersion !== "boolean") return fail('"newVersion" must be true or false.');
 
   const input = await withFiles(name, a);
@@ -509,6 +510,21 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
     const t = templateFromInput(a, api);
     if ("error" in t) return fail(t.error);
     r = { ok: true, doc: t.doc, info: templateResult(t.doc, t.report), warnings: [] };
+  } else if (name === "move_to_project_library") {
+    // P110: embedded model files become project models (stored once); the scene refers to them under the same names.
+    const only = Array.isArray(a.files) ? a.files.filter((x): x is string => typeof x === "string") : undefined;
+    const plan = planMoveToLibrary(doc, api.project().sceneLibrary, only);
+    if (!plan.moves.length) return fail(plan.skipped.length ? `Nothing moved: ${plan.skipped.map((s) => `${s.file}: ${s.why}`).join("; ")}` : "The scene has no embedded .glb or .vrm files: its models are already used by reference.");
+    const entries: ProjectSceneAsset[] = [];
+    for (const m of plan.moves) {
+      if (m.reuse || !m.read) continue;
+      const blobKey = `scene-library/${newId("mdl")}`;
+      await blobs.put(blobKey, new Blob([m.read.bytes], { type: m.read.mime }));
+      const e = moveEntry(m, blobKey);
+      if (e) entries.push(e);
+    }
+    if (entries.length && !api.edit(`Library: ${entries.length} 3D model${entries.length === 1 ? "" : "s"} from the scene`, (q) => entries.reduce((acc, e) => setProjectSceneAsset(acc, e), q))) return fail("The models could not be added to the project library.");
+    r = { ok: true, doc: plan.doc, info: { moved: plan.moves.map((m) => ({ file: m.file, id: m.id, ...(m.reuse ? { reused: true } : {}) })), ...(plan.skipped.length ? { skipped: plan.skipped } : {}) }, warnings: [] };
   } else if (name === "apply_scene_edits") {
     const b = applySceneEdits(doc, (input as Record<string, unknown>).edits, { lib: api.project().sceneLibrary });
     r = b.ok ? { ok: true, doc: b.doc, info: { edits: b.results.length, results: b.results }, warnings: b.warnings } : b;
@@ -608,6 +624,10 @@ async function saveAsset(a: Record<string, unknown>, api: ClipAgentApi, blobs: N
   if (typeof a.remove === "string") {
     if (!p0.sceneLibrary?.[a.remove]) return fail(`No project asset "${a.remove}". search_assets { source: "project" } lists them.`);
     const id = a.remove;
+    // P110: a model in use is never removed silently: the error names the scenes and saved blocks that use it.
+    const read = await scanSceneRefs(p0, async (k) => { const b = await blobs.get(k).catch(() => undefined); return b ? blobText(b) : undefined; });
+    const users = libraryAssetUsers(p0, id, read);
+    if ((users.scenes.length || users.blocks.length || users.unknown.length) && a.force !== true) return fail(`${usageText(users, p0.sceneLibrary)} Those scenes would show it as a missing file. Pass "force": true only if the user confirmed.`);
     const changed = api.edit("Remove from library", (p) => removeProjectSceneAsset(p, id));
     return { ok: true, changed, text: JSON.stringify({ removed: id }) };
   }

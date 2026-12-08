@@ -2,12 +2,14 @@
  * P38 (item 9): Clean up project. Unused media (checked by default) and old versions (unchecked by default), with the
  * space each frees; ✓ removes the checked items in one undo step. Files are freed by the storage clean-up at next start.
  * #347: unused instrument packs (sampler packs no audio clip plays; unchecked by default).
+ * P110: unused 3D models (project library files no scene version, saved block or template uses; unchecked by default).
  */
 import { useEffect, useMemo, useState } from "react";
 import { cleanup, readManifest, type Project } from "../domain";
 import { cmd, type Engine } from "../engine";
 import type { BlobStore } from "../ports";
 import { blobText } from "./AssetPreview";
+import { useSceneRefs } from "./ProjectModels";
 import { Ic } from "./Icon";
 
 /** Asset ids named by the bindings of the code clips in use (read from their manifests). */
@@ -31,7 +33,9 @@ export function CleanupDialog({ engine, project, blobs, onClose, onDone }: { eng
   const [refs, setRefs] = useState<string[]>();
   const [sizes, setSizes] = useState<Record<string, number>>({});
   useEffect(() => { let live = true; void bindingRefsOf(project, blobs).then((r) => { if (live) setRefs(r); }); return () => { live = false; }; }, [project, blobs]);
-  const plan = useMemo(() => (refs ? cleanup.cleanupPlan(project, refs) : undefined), [project, refs]);
+  const sceneRefs = useSceneRefs(project, blobs);
+  const plan = useMemo(() => (refs && sceneRefs ? cleanup.cleanupPlan(project, refs, sceneRefs) : undefined), [project, refs, sceneRefs]);
+  const [models, setModels] = useState<Set<string>>(new Set());
   const [assets, setAssets] = useState<Set<string>>();
   const [versions, setVersions] = useState<Set<string>>(new Set());
   const [packs, setPacks] = useState<Set<string>>(new Set());
@@ -46,14 +50,14 @@ export function CleanupDialog({ engine, project, blobs, onClose, onDone }: { eng
   if (!plan || !assets) return <div className="v2-cleanup" role="dialog" aria-label="Clean up project"><p className="v2-hint" role="status">Checking what the project uses…</p></div>;
   const sizeOfAsset = (u: cleanup.UnusedAsset) => u.blobKeys.reduce((s, k) => s + (sizes[k] ?? 0), 0);
   const freed = plan.unused.filter((u) => assets.has(u.assetId)).reduce((s, u) => s + sizeOfAsset(u), 0) + plan.oldVersions.filter((o) => versions.has(`${o.assetId}/${o.versionId}`)).reduce((s, o) => s + (sizes[o.blobKey] ?? 0), 0)
-    + plan.packs.filter((k) => packs.has(k.packId)).reduce((s, k) => s + k.bytes, 0);
-  const count = assets.size + versions.size + packs.size;
+    + plan.packs.filter((k) => packs.has(k.packId)).reduce((s, k) => s + k.bytes, 0) + plan.models.filter((m) => models.has(m.id)).reduce((s, m) => s + m.bytes, 0);
+  const count = assets.size + versions.size + packs.size + models.size;
   const toggle = (set: Set<string>, k: string, apply: (s: Set<string>) => void) => { const n = new Set(set); if (n.has(k)) n.delete(k); else n.add(k); apply(n); };
   const run = () => {
     const vs = plan.oldVersions.filter((o) => versions.has(`${o.assetId}/${o.versionId}`)).map((o) => ({ assetId: o.assetId, versionId: o.versionId }));
-    if (engine.dispatch(cmd.cleanupProject([...assets], vs, refs ?? [], [...packs]))) onDone(`Removed ${assets.size} media and ${vs.length} old version${vs.length === 1 ? "" : "s"}${packs.size ? ` and ${packs.size} instrument pack${packs.size === 1 ? "" : "s"}` : ""} (Undo to restore)`);
+    if (engine.dispatch(cmd.cleanupProject([...assets], vs, refs ?? [], [...packs], [...models], sceneRefs))) onDone(`Removed ${assets.size} media and ${vs.length} old version${vs.length === 1 ? "" : "s"}${packs.size ? ` and ${packs.size} instrument pack${packs.size === 1 ? "" : "s"}` : ""}${models.size ? ` and ${models.size} 3D model${models.size === 1 ? "" : "s"}` : ""} (Undo to restore)`);
   };
-  const empty = !plan.unused.length && !plan.oldVersions.length && !plan.packs.length;
+  const empty = !plan.unused.length && !plan.oldVersions.length && !plan.packs.length && !plan.models.length;
   return (
     <div className="v2-cleanup" role="dialog" aria-label="Clean up project" onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
       <header className="v2-subimport-head">
@@ -88,6 +92,18 @@ export function CleanupDialog({ engine, project, blobs, onClose, onDone }: { eng
                 <label key={k.packId} className="v2-cleanup-row">
                   <input type="checkbox" checked={packs.has(k.packId)} onChange={() => toggle(packs, k.packId, setPacks)} />
                   <Ic g="♫" size={16} /><span className="v2-cleanup-name">{k.name} · asset:{k.packId}</span><small>{mb(k.bytes)}</small>
+                </label>
+              ))}
+            </section>
+          )}
+          {plan.models.length > 0 && (
+            <section aria-label="Unused 3D models">
+              <h4>Unused 3D models <small>{plan.models.length}</small></h4>
+              <p className="v2-muted">No scene (in any version) and no saved character, location or template uses these.</p>
+              {plan.models.map((m) => (
+                <label key={m.id} className="v2-cleanup-row">
+                  <input type="checkbox" checked={models.has(m.id)} onChange={() => toggle(models, m.id, setModels)} />
+                  <Ic g={m.kind === "character" ? "person" : m.kind === "animation" ? "anim-loop" : "move3d"} size={16} /><span className="v2-cleanup-name">{m.title} · {m.kind}</span><small>{mb(m.bytes)}</small>
                 </label>
               ))}
             </section>

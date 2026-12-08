@@ -6,6 +6,8 @@
  */
 import { audioClipAsset } from "../audioClipAsset";
 import { runSamplerPackTool } from "./samplerPackTools";
+import { runModelTool } from "./modelTools";
+import { readSceneRefs } from "../../persistence";
 import { blobText } from "../AssetPreview";
 import { bindingRefsOf } from "../CleanupDialog";
 import { captureFrameAt, storePickedFrame } from "../storyboard/frameCapture";
@@ -237,6 +239,8 @@ export async function runTimelineTool(engine: Engine, source: FrameSource | unde
   };
   switch (name) {
     case "list_sampler_packs": case "import_sampler_pack": case "delete_sampler_pack": return runSamplerPackTool(engine, name, a, blobs, io);
+    // P110: 3D models in the project media library.
+    case "list_project_models": case "import_model": case "delete_model": case "new_scene_with_models": return runModelTool(engine, name, a, blobs, io);
     case "get_timeline": return { ok: true, changed: false, text: JSON.stringify(timelineReview.timelineJson(project()), null, 1) };
     // P62 (#312): media and storyboard JSON from URLs, without driving the UI.
     case "attach_asset_version": case "attach_asset_versions": return runAttachTool(engine, blobs, name, a, io);
@@ -454,22 +458,25 @@ export async function runTimelineTool(engine: Engine, source: FrameSource | unde
       return { ...res, text: JSON.stringify({ clipId: id, trackId: now.id, name: now.name, fromSec: ticksToSeconds(sp.start), toSec: ticksToSeconds(sp.end), frames: now.samples.length }) };
     }
     case "list_unused_assets": {
-      const plan = cleanup.cleanupPlan(project(), blobs ? await bindingRefsOf(project(), blobs) : []);
-      return { ok: true, changed: false, text: JSON.stringify({ unused: plan.unused.map((u) => ({ assetId: u.assetId, name: u.name, kind: u.kind })), oldVersions: plan.oldVersions.map((o) => ({ assetId: o.assetId, versionId: o.versionId, name: o.name, version: o.index + 1, createdAt: o.createdAt })), ...(plan.packs.length ? { instrumentPacks: plan.packs.map((k) => ({ packId: k.packId, name: k.name, kb: Math.round(k.bytes / 1024) })) } : {}) }) };
+      const plan = cleanup.cleanupPlan(project(), blobs ? await bindingRefsOf(project(), blobs) : [], blobs ? await readSceneRefs(project(), blobs) : undefined);
+      return { ok: true, changed: false, text: JSON.stringify({ unused: plan.unused.map((u) => ({ assetId: u.assetId, name: u.name, kind: u.kind })), oldVersions: plan.oldVersions.map((o) => ({ assetId: o.assetId, versionId: o.versionId, name: o.name, version: o.index + 1, createdAt: o.createdAt })), ...(plan.packs.length ? { instrumentPacks: plan.packs.map((k) => ({ packId: k.packId, name: k.name, kb: Math.round(k.bytes / 1024) })) } : {}), ...(plan.models.length ? { models: plan.models.map((m) => ({ id: m.id, title: m.title, kind: m.kind, kb: Math.round(m.bytes / 1024) })) } : {}) }) };
     }
     case "delete_assets": {
       const ids = Array.isArray(a.assetIds) ? a.assetIds.filter((x): x is string => typeof x === "string") : [];
       const vs = Array.isArray(a.versions) ? a.versions.filter((x): x is { assetId: string; versionId: string } => !!x && typeof x === "object" && typeof (x as { assetId?: unknown }).assetId === "string" && typeof (x as { versionId?: unknown }).versionId === "string") : [];
       const packs = Array.isArray(a.samplerPacks) ? a.samplerPacks.filter((x): x is string => typeof x === "string").map((x) => x.replace(/^asset:/, "")) : [];
-      if (!ids.length && !vs.length && !packs.length) return fail('Pass "assetIds", "versions" and/or "samplerPacks" from list_unused_assets.');
+      const models = Array.isArray(a.models) ? a.models.filter((x): x is string => typeof x === "string") : [];
+      if (!ids.length && !vs.length && !packs.length && !models.length) return fail('Pass "assetIds", "versions", "samplerPacks" and/or "models" from list_unused_assets.');
       const refs = blobs ? await bindingRefsOf(project(), blobs) : [];
-      const plan = cleanup.cleanupPlan(project(), refs);
+      const sceneRefs = blobs ? await readSceneRefs(project(), blobs) : undefined;
+      const plan = cleanup.cleanupPlan(project(), refs, sceneRefs);
       const badA = ids.filter((id) => !plan.unused.some((u) => u.assetId === id));
       const badV = vs.filter((v) => !plan.oldVersions.some((o) => o.assetId === v.assetId && o.versionId === v.versionId));
       const badP = packs.filter((id) => !plan.packs.some((k) => k.packId === id));
-      if (badA.length || badV.length || badP.length) return fail(`Not removable (missing, in use, or the selected version): ${[...badA, ...badV.map((v) => `${v.assetId}/${v.versionId}`), ...badP.map((id) => `asset:${id}`)].join(", ")}. Call list_unused_assets.`);
-      if (!engine.dispatch(cmd.cleanupProject(ids, vs, refs, packs), "delete_assets")) return fail("Nothing was removed.");
-      return { ok: true, changed: true, text: JSON.stringify({ removedAssets: ids.length, removedVersions: vs.length, ...(packs.length ? { removedInstrumentPacks: packs.length } : {}) }) };
+      const badM = models.filter((id) => !plan.models.some((m) => m.id === id));
+      if (badA.length || badV.length || badP.length || badM.length) return fail(`Not removable (missing, in use, or the selected version): ${[...badA, ...badV.map((v) => `${v.assetId}/${v.versionId}`), ...badP.map((id) => `asset:${id}`), ...badM].join(", ")}. Call list_unused_assets.`);
+      if (!engine.dispatch(cmd.cleanupProject(ids, vs, refs, packs, models, sceneRefs), "delete_assets")) return fail("Nothing was removed.");
+      return { ok: true, changed: true, text: JSON.stringify({ removedAssets: ids.length, removedVersions: vs.length, ...(packs.length ? { removedInstrumentPacks: packs.length } : {}), ...(models.length ? { removedModels: models.length } : {}) }) };
     }
     case "set_blank_color": {
       const id = needClip(); if (typeof id !== "string") return id;
