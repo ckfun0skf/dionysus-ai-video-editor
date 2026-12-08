@@ -26,6 +26,7 @@ import { canMask, maskErrors, type ClipMask } from "../domain/mask";
 import { motionPathErrors, type MotionPath } from "../domain/motionPath";
 import { projectAssetProblem, removeProjectSceneAsset, setProjectSceneAsset, type ProjectSceneAsset } from "../domain/sceneAssets";
 import * as storyPaths from "../domain/storyPaths";
+import { splitSceneClipIntoShots, type SceneShotRange } from "../domain/sceneShotSplit";
 import type { StoryPath } from "../domain/storyPaths";
 /** P38: throw when a "code:<assetId>" preset/kind names an asset of another role. */
 const needRole = (p: Project, preset: string | undefined, want: "effect" | "transition") => { const a = codeAssetOf(preset); const e = a ? codeRoleIssue(p, a, want) : undefined; if (e) throw new Error(e); };
@@ -286,6 +287,11 @@ export const trimPlacement = (id: string, edge: "left" | "right", to: number, ri
 });
 
 export const splitPlacement = (id: string, at: number, newIdValue?: string): Command => ({ label: "Split clip", apply: (p) => withRoot(p, (c) => ops.splitPlacement(c, id, at, newIdValue)) });
+/** P105: cut a 3D scene clip into one clip per shot (domain/sceneShotSplit.ts); `ids` name the new pieces. */
+export const splitSceneShots = (id: string, ranges: SceneShotRange[], ids?: string[]): Command => ({
+  label: "Split scene into shots",
+  apply: (p) => { const r = splitSceneClipIntoShots(p, id, ranges, { ids }); if (!r.ok) throw new Error(r.error); return r.project; },
+});
 export const deletePlacement = (id: string): Command => ({ label: "Delete clip", apply: (p) => withRoot(p, (c) => ops.deletePlacement(c, id)) });
 export const addTrack = (kind: TrackKind): Command => ({ label: `Add ${kind} track`, apply: (p) => withRoot(p, (c) => ops.addTrack(c, kind)) });
 /** P1-ADD-TRACK: the [+] at the bottom of a track-type mode adds an empty track of that group. */
@@ -500,11 +506,12 @@ export const duplicateClips = (ids: string[], newIds: string[]): Command => ({
 });
 
 /** Add a new version to an asset, select it, and pin one placement at it (e.g. after editing an HTML clip). Undo restores both. */
-export const addAssetVersion = (assetId: string, version: AssetVersion, placementId?: string, opts: { mode?: clipVersion.VersionSaveMode; label?: string; remember?: boolean } = {}): Command => ({
+export const addAssetVersion = (assetId: string, version: AssetVersion, placementId?: string, opts: { mode?: clipVersion.VersionSaveMode; label?: string; remember?: boolean; shots?: SceneShotRange[] } = {}): Command => ({
   label: opts.label ?? (opts.mode === "replace" ? "Replace current version" : "Edit HTML clip"),
   apply: (p) => {
     if (placementId) {
-      const r = clipVersion.applyMediaFromClip(p, placementId, version.media, { mode: opts.mode ?? "new", versionId: version.id, seed: version, remember: opts.remember ?? true });
+      // P105: `shots` re-cuts a scene split into shots when the save changed its shot times.
+      const r = clipVersion.applyMediaFromClip(p, placementId, version.media, { mode: opts.mode ?? "new", versionId: version.id, seed: version, remember: opts.remember ?? true, ...(opts.shots ? { shots: opts.shots } : {}) });
       if (!r.ok) throw new Error(r.error);
       return r.project;
     }

@@ -36,6 +36,7 @@ import {
   type SceneHalo, type SceneShadows,
 } from "./sceneLook";
 import { styledDoc, validateStyles, type SceneStyleName } from "./sceneStyle";
+import { validateEditorPrefs, type SceneEditorPrefs } from "./sceneGuides";
 import {
   autoRig, BUILTIN_CLIPS, blendYaw, blinkAt, expressionsProblem, floorPath, HUMAN_BONES, pathPoints, SCENE_CHARACTER_CALLS, SCENE_EXPRESSIONS,
   visemeKeysProblem, visemesAt, visemesFromText, walkProfile,
@@ -176,6 +177,8 @@ export interface SceneDoc {
   animations?: Record<string, SceneAnimationEntry>;
   /** Scene Phase 3 (#352): the camera seen from each time on (cuts), by camera id ("camera" = the default). */
   shots?: SceneShot[];
+  /** P106: how the scene editor shows the scene (framing guides, the Arrange viewfinder); never rendered (domain/sceneGuides.ts). */
+  editor?: SceneEditorPrefs;
   /** Scene Phase 5 (#354): where each file came from (licence and credit), by file name. */
   library?: Record<string, SceneLibraryEntry>;
   /**
@@ -419,6 +422,7 @@ export function validateScene(raw: unknown): SceneIssue[] {
   validateAnimations(raw as unknown as SceneDoc, files, err, warn);
   validateLibrary(raw.library, files, err, warn);
   validateStyles(raw, err, warn);
+  validateEditorPrefs(raw.editor, err, warn);
   if (raw.shots !== undefined) validateShots(raw as unknown as SceneDoc, err, warn);
   // events
   if (raw.events !== undefined) {

@@ -7,12 +7,17 @@
  *   control (a face mesh shades by the head's facing, skinned or not, so it takes one clean shadow line);
  * - `grain`: painted texture (world-space noise in the colour and in the light's edge), `flat`: faceted shading;
  * - lamp halos: additive glow sprites around point lights, following their colour and intensity every frame;
+ *   P108: hidden by what stands between the camera and the lamp — they read the scene depth (the pre-pass below)
+ *   instead of the depth test, so a wall in front hides the glow softly and a wall the lamp touches no longer cuts
+ *   the sprite with a hard edge (the lamp's own housing, within a quarter of the halo's size, never hides it);
  * - scatter: shadows (custom depth materials) and outline shells that sway with the copies (`fullSway`), and simpler
  *   meshes for far chunks (`lod.simplify`, vertex clustering on a grid);
  * - water `shore`: a depth pre-pass of the scene (no water, particles or halos) the water reads for foam where
  *   anything meets it and for colour by the real depth below the surface;
  * - post: god rays (radial light shafts from the sun's screen position through bright pixels), brush strokes (a
- *   Kuwahara filter), tilt-shift and paper texture.
+ *   Kuwahara filter), tilt-shift and paper texture. P107: the rays also march the sky's glow around the sun, worked
+ *   out from the true direction to the sun and the scene depth (sky = nothing drawn), so with the sun off screen the
+ *   shafts still stream in from that edge through whatever stands against the sky, and fade as the sun turns away.
  *
  * Nothing reads a clock or random numbers: every value comes from the frame's state, so a frame depends only on the
  * scene and t. The text is plain page JavaScript (no `${…}`), joined into the page as is.
@@ -93,11 +98,24 @@ lights.forEach((l, i) => {
   if (!l || l.type !== "point" || !l.halo) return;
   const h = isObj(l.halo) ? l.halo : {};
   const size = typeof h.size === "number" ? h.size : 1.2, strength = typeof h.strength === "number" ? h.strength : 0.8;
+  // P108: occlusion from the scene depth (when the frame has one): uLightZ is the lamp's distance along the view.
+  const u = { uDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uNear: { value: 0.1 }, uFar: { value: 100 }, uHasDepth: { value: 0 }, uLightZ: { value: 1 }, uSoft: { value: size * 0.25 } };
   const sprite = (s) => {
     const m = new THREE.SpriteMaterial({ map: haloTex, color: 0x000000, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true });
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, u);
+      sh.fragmentShader = "#include <packing>\nuniform sampler2D uDepth; uniform vec2 uRes; uniform float uNear, uFar, uHasDepth, uLightZ, uSoft;\n" + sh.fragmentShader.replace("#include <fog_fragment>", [
+        "#include <fog_fragment>",
+        "  if (uHasDepth > 0.5) {",
+        "    float sz = -perspectiveDepthToViewZ(texture2D(uDepth, gl_FragCoord.xy / uRes).x, uNear, uFar);",
+        "    gl_FragColor.rgb *= smoothstep(uLightZ - uSoft * 3.0, uLightZ - uSoft, sz);",
+        "  }",
+      ].join("\n"));
+    };
+    m.customProgramCacheKey = () => "dionysus-halo";
     const sp = new THREE.Sprite(m); sp.scale.setScalar(s); sp.renderOrder = 3; sp.raycast = () => {}; sp.userData.noDepth = true; scene.add(sp); return sp;
   };
-  halos.push({ L: lightNodes[i], inner: sprite(size), outer: sprite(size * 3), strength });
+  halos.push({ L: lightNodes[i], inner: sprite(size), outer: sprite(size * 3), strength, u });
 });
 function updateHalos() {
   for (const h of halos) {
@@ -173,7 +191,9 @@ function scatterLod(x, im, dist) {
   if (hull) hull.visible = im.visible;
 }
 // ---- water shoreline: the scene's depth without water, particles, halos and outlines (half size)
-let shoreRT = null;
+// (P107 / P108: also read by the god rays (sky = nothing drawn) and the lamp halos (what is in front of the lamp).)
+let shoreRT = null, depthFresh = false;
+const haloView = new THREE.Vector3();
 const shoreWaters = [];
 const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false });
 function renderShoreDepth(rw, rh) {
@@ -193,6 +213,13 @@ function renderShoreDepth(rw, rh) {
     const u = m.uniforms;
     u.uDepth.value = shoreRT.depthTexture; u.uRes.value.set(rw, rh); u.uNear.value = camera.near; u.uFar.value = camera.far; u.uHasDepth.value = 1;
   }
+  for (const h of halos) {
+    const u = h.u;
+    haloView.copy(h.L.position).applyMatrix4(camera.matrixWorldInverse);
+    u.uDepth.value = shoreRT.depthTexture; u.uRes.value.set(rw, rh); u.uNear.value = camera.near; u.uFar.value = camera.far; u.uHasDepth.value = 1; u.uLightZ.value = -haloView.z;
+    h.inner.material.depthTest = h.outer.material.depthTest = false;
+  }
+  depthFresh = true;
 }
 `;
 
@@ -200,19 +227,31 @@ function renderShoreDepth(rw, rh) {
 export const SCENE_STYLE_POST_JS = String.raw`// Scene Phase 10 (#365): god rays, brush strokes, tilt-shift and paper.
 const PASS_VS = "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }";
 const GODRAYS = {
-  uniforms: { tDiffuse: { value: null }, sunPos: { value: new THREE.Vector2(0.5, 0.5) }, strength: { value: 0 }, decay: { value: 0.96 }, density: { value: 0.8 }, threshold: { value: 0.6 }, color: { value: new THREE.Color(1, 1, 1) } },
+  uniforms: { tDiffuse: { value: null }, sunPos: { value: new THREE.Vector2(0.5, 0.5) }, strength: { value: 0 }, decay: { value: 0.96 }, density: { value: 0.8 }, threshold: { value: 0.6 }, color: { value: new THREE.Color(1, 1, 1) },
+    // P107: the scene depth (sky = nothing drawn), the frame's shape and the sky's glow around the sun.
+    uDepth: { value: null }, uHasDepth: { value: 0 }, aspect: { value: 16 / 9 }, tanHalf: { value: 0.36 }, glow: { value: 0 } },
   vertexShader: PASS_VS,
   fragmentShader: [
-    "uniform sampler2D tDiffuse; uniform vec2 sunPos; uniform float strength, decay, density, threshold; uniform vec3 color; varying vec2 vUv;",
+    "uniform sampler2D tDiffuse, uDepth; uniform vec2 sunPos; uniform float strength, decay, density, threshold, uHasDepth, aspect, tanHalf, glow; uniform vec3 color; varying vec2 vUv;",
     "void main() {",
     "  vec4 base = texture2D(tDiffuse, vUv);",
     "  if (strength <= 0.0) { gl_FragColor = base; return; }",
     "  vec2 delta = (vUv - sunPos) * density / 56.0; vec2 uv = vUv; float illum = 1.0; vec3 acc = vec3(0.0);",
+    // The sun may be far off screen: march at most 1.2 frame widths towards it.
+    "  float reach = length(delta * 56.0 * vec2(aspect, 1.0)) / aspect;",
+    "  if (uHasDepth > 0.5 && reach > 1.2 && (sunPos.x < 0.0 || sunPos.x > 1.0 || sunPos.y < 0.0 || sunPos.y > 1.0)) delta *= 1.2 / reach;",
     "  for (int i = 0; i < 56; i++) {",
     "    uv -= delta;",
-    "    vec3 s = texture2D(tDiffuse, clamp(uv, 0.0, 1.0)).rgb;",
-    "    float l = max(dot(s, vec3(0.2126, 0.7152, 0.0722)) - threshold, 0.0);",
-    "    acc += s * min(l, 4.0) * illum; illum *= decay;",
+    "    vec2 cuv = clamp(uv, 0.0, 1.0);",
+    "    vec3 s = texture2D(tDiffuse, cuv).rgb;",
+    // Bright pixels on screen (as before) ...
+    "    float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);",
+    "    float l = max(dot(s, vec3(0.2126, 0.7152, 0.0722)) - threshold, 0.0) * (uHasDepth > 0.5 ? inside : 1.0);",
+    // ... and the sky's glow around the true sun direction, through the sky at the nearest edge beyond the screen.
+    "    vec2 dd = (uv - sunPos) * vec2(aspect, 1.0) * 2.0 * tanHalf;",
+    "    float sky = uHasDepth > 0.5 ? step(0.9999, texture2D(uDepth, cuv).x) : 0.0;",
+    "    float g = glow * sky * exp(-dot(dd, dd) * 5.0);",
+    "    acc += (s * min(l, 4.0) + vec3(g)) * illum; illum *= decay;",
     "  }",
     "  gl_FragColor = vec4(base.rgb + acc / 56.0 * strength * color, base.a);",
     "}",
@@ -297,8 +336,14 @@ function raysSun(s, u) {
   if (facing <= 0) return 0;
   raysTmp.copy(camera.position).addScaledVector(raysDir, 300).project(camera);
   u.sunPos.value.set(raysTmp.x * 0.5 + 0.5, raysTmp.y * 0.5 + 0.5);
-  const off = Math.max(0, Math.max(Math.abs(raysTmp.x), Math.abs(raysTmp.y)) - 1);
   const low = Math.max(0, Math.min(1, (elev + 3) / 6));
-  return Math.max(0, 1 - off * 0.8) * Math.min(1, facing * 3) * low;
+  // P107: with the scene depth the sky's glow carries the shafts in from off screen and fades them as the sun turns
+  // away (the glow falls off with the angle); without it, the old screen-space fade.
+  u.aspect.value = camera.aspect; u.tanHalf.value = Math.tan(camera.fov * D / 2);
+  const deep = depthFresh && shoreRT;
+  const off = Math.max(0, Math.max(Math.abs(raysTmp.x), Math.abs(raysTmp.y)) - 1);
+  // The glow only takes over once the sun has left the frame: with the sun in view the rays are exactly as before.
+  u.uDepth.value = deep ? shoreRT.depthTexture : null; u.uHasDepth.value = deep ? 1 : 0; u.glow.value = deep ? 0.8 * Math.min(1, off * 4) : 0;
+  return (deep ? 1 : Math.max(0, 1 - off * 0.8)) * Math.min(1, facing * 3) * low;
 }
 `;

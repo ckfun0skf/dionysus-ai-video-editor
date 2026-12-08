@@ -18,6 +18,7 @@ import {
 } from "./sceneEdit";
 import { SCENE_LOOK_IDS, SCENE_SHADOW_TYPES } from "./sceneLook";
 import { SCENE_STYLES, setSceneStyle, styleNameOf } from "./sceneStyle";
+import { parseSceneGuides, setSceneEditorPrefs } from "./sceneGuides";
 import { BUILTIN_CLIP_NAMES, SCENE_CHARACTER_CALLS } from "./sceneCharacter";
 import { CLIP_ROLES } from "./sceneClips";
 import { SCENE_MOODS } from "./sceneActing";
@@ -344,6 +345,16 @@ export function applySceneTool(name: SceneEditTool, doc: SceneDoc, a: Record<str
       if (a.wind !== undefined) {
         if (a.wind !== null && !isObj(a.wind)) return fail('"wind" must be { strength?: 0–10, speed?: 0–20, direction?: degrees (0 = towards +x) }, or null.');
         d = setSceneWind(d, a.wind === null ? null : a.wind as never);
+      }
+      // P106: the editor's framing guides and viewfinder (kept in the scene's "editor"; never rendered).
+      if (a.guides !== undefined) {
+        const g = parseSceneGuides(a.guides);
+        if ("error" in g) return fail(g.error);
+        d = setSceneEditorPrefs(d, { guides: g });
+      }
+      if (a.viewfinder !== undefined) {
+        if (typeof a.viewfinder !== "boolean") return fail('"viewfinder" must be true or false.');
+        d = setSceneEditorPrefs(d, { viewfinder: a.viewfinder });
       }
       // Scene Phase 10 (#365): the style preset (a name or a word for one; null removes it) and the shadow filter.
       if (a.style !== undefined) {
