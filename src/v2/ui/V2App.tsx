@@ -3,7 +3,7 @@ import { hitCandidates, isBackdrop, pickAt, Player, readClipConfig } from "../re
 import { cmd } from "../engine";
 import { htmlRoleOf, importFile } from "../persistence";
 const withoutRole = <T extends { role?: unknown }>(m: T): Omit<T, "role"> => { const { role: _r, ...rest } = m; return rest; };
-import { sourceAt, tracking, masking, board as storyDomain, chain, compositionDuration, edit, layers, ops, findPlacement, newId, formatTimecode, secondsToTicks, TICKS_PER_SECOND, versionOfPlacement, clipVersion, SAMPLE_SCENE, type Asset } from "../domain";
+import { sourceAt, tracking, masking, board as storyDomain, chain, compositionDuration, edit, layers, ops, findPlacement, newId, formatTimecode, secondsToTicks, TICKS_PER_SECOND, versionOfPlacement, clipVersion, SAMPLE_SCENE, sceneWithModels, type Asset } from "../domain";
 import type { Composition, Project } from "../domain";
 import { useEditorBoot, useEngineState, useIsMobile, type EditorContext, type LoadFailure } from "./useEditor";
 import { Timeline } from "./Timeline";
@@ -64,6 +64,7 @@ import { ClipWorkspaceHost } from "./ClipWorkspaceHost";
 /** P77: the desktop scene editor gets at least this much height (the timeline splitter's own size is kept). */
 import { sceneAsset } from "./sceneAsset";
 import { CleanupDialog } from "./CleanupDialog";
+import { ProjectModels } from "./ProjectModels";
 import { TrackSheet } from "./TrackSheet";
 import { MaskSheet } from "./MaskSheet";
 import { MotionPathBar, MotionPathOverlay, MotionPathPhoneBar, MotionPathSection, shownPath, useMotionKeys, useMotionSession } from "./MotionPathEditor";
@@ -625,13 +626,14 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
     if (engine.dispatch(cmd.insertBlankAfter(insertAt.current, color, id))) { setSel([id]); setSubId(undefined); setToast("Blank clip inserted after the current clip"); }
     setPicker(null); setSheet(false);
   };
-  /** P74: a new 3D scene clip (the sample scene) at the playhead on the main track. One undo step. */
-  const createScene = async () => {
+  /** P74: a new 3D scene clip (the sample scene) at the playhead on the main track. One undo step. P110: with project 3D models in it (the media library's "New 3D scene with it"). */
+  const createScene = async (models: string[] = []) => {
     setPicker(null); setSheet(false);
     try {
-      const asset = await sceneAsset(storage.blobs, SAMPLE_SCENE);
+      const doc = models.length ? sceneWithModels(models, engine.getState().project.sceneLibrary).doc : SAMPLE_SCENE;
+      const asset = await sceneAsset(storage.blobs, doc);
       const id = newId("plc");
-      if (engine.dispatch([cmd.importAsset(asset), cmd.addSceneClip(asset.id, Math.round(player.time), secondsToTicks(SAMPLE_SCENE.durationSec ?? 5), id)], "Add 3D scene")) {
+      if (engine.dispatch([cmd.importAsset(asset), cmd.addSceneClip(asset.id, Math.round(player.time), secondsToTicks(doc.durationSec ?? 5), id)], "Add 3D scene")) {
         // P104: a new scene opens in the scene editor at once, on its Start page (choose a place, pick a style, film a shot).
         setSel([id]); setSubId(undefined); setWsClip(id); setToast("3D scene added (Undo on the timeline removes it)");
       }
@@ -1228,13 +1230,15 @@ function Editor({ engine, storage, recovery, onSwitch }: EditorContext & { onSwi
     else if (dt.files?.length) void importAt(Array.from(dt.files), at, trackId);
   };
   const inserting = picker === "insert";
-  const pickerEl = picker ? <MediaPicker media={projectMedia} title={inserting ? "Insert after current clip" : picker === "overlay" ? "Add overlay" : picker === "audio" || picker === "fromVideo" ? "Add audio" : picker === "stickers" ? "Add stickers" : "Add media"} lead={inserting ? "The new clip goes just after the current clip. Later clips move later, and linked layers and subtitles stay with the clips they belong to. Upload a file and it is selected here — then Insert." : undefined} confirmLabel={inserting ? "Insert" : "Add"} only={picker === "audio" || picker === "fromVideo" ? "audio" : undefined} initialTab={picker === "stickers" ? "stickers" : picker === "fromVideo" ? "fromVideo" : undefined} onClose={() => setPicker(null)} onAdd={(p) => void (inserting ? addInserted(p) : addPicked(p, picker === "overlay" || picker === "stickers" ? "overlay" : "main"))} onCreateCode={picker === "audio" || picker === "fromVideo" ? undefined : () => createCode(inserting ? "insert" : picker === "overlay" ? "overlay" : "main")} onCreateScene={picker === "audio" || picker === "fromVideo" || picker === "overlay" || inserting ? undefined : () => void createScene()} onCreateAudio={picker === "audio" || picker === "fromVideo" ? createAudio : undefined} onCreateAudioAi={picker === "audio" || picker === "fromVideo" ? openAudioAi : undefined} packs={picker === "audio" || picker === "fromVideo" ? packHost : undefined} onAddFromVideo={picker === "audio" || picker === "fromVideo" ? (fv) => void addFromVideo(fv) : undefined} onTimeline={videoOnTimeline} onUploadVideo={picker === "audio" || picker === "fromVideo" ? uploadFromVideo : undefined} onDiscardVideo={(id) => engine.dispatch(cmd.removeAsset(id))} onAddBlank={picker === "audio" || picker === "fromVideo" || picker === "stickers" ? undefined : inserting ? insertBlank : (c) => addBlank(c, picker === "overlay" ? "overlay" : "main")} loadMedia={loadAssetBlob} pluginsTab={picker === "main" || picker === "overlay" ? plugins.pickerTab : undefined} /> : null;
+  // P110: the project's 3D models (3D tab of the picker and of the desktop asset browser).
+  const modelsEl = <ProjectModels host={{ project, engine, blobs: storage.blobs }} onNewScene={(ids) => void createScene(ids)} layout={mobile ? "picker" : "panel"} />;
+  const pickerEl = picker ? <MediaPicker media={projectMedia} title={inserting ? "Insert after current clip" : picker === "overlay" ? "Add overlay" : picker === "audio" || picker === "fromVideo" ? "Add audio" : picker === "stickers" ? "Add stickers" : "Add media"} lead={inserting ? "The new clip goes just after the current clip. Later clips move later, and linked layers and subtitles stay with the clips they belong to. Upload a file and it is selected here — then Insert." : undefined} confirmLabel={inserting ? "Insert" : "Add"} only={picker === "audio" || picker === "fromVideo" ? "audio" : undefined} initialTab={picker === "stickers" ? "stickers" : picker === "fromVideo" ? "fromVideo" : undefined} onClose={() => setPicker(null)} onAdd={(p) => void (inserting ? addInserted(p) : addPicked(p, picker === "overlay" || picker === "stickers" ? "overlay" : "main"))} onCreateCode={picker === "audio" || picker === "fromVideo" ? undefined : () => createCode(inserting ? "insert" : picker === "overlay" ? "overlay" : "main")} onCreateScene={picker === "audio" || picker === "fromVideo" || picker === "overlay" || inserting ? undefined : () => void createScene()} onCreateAudio={picker === "audio" || picker === "fromVideo" ? createAudio : undefined} onCreateAudioAi={picker === "audio" || picker === "fromVideo" ? openAudioAi : undefined} packs={picker === "audio" || picker === "fromVideo" ? packHost : undefined} onAddFromVideo={picker === "audio" || picker === "fromVideo" ? (fv) => void addFromVideo(fv) : undefined} onTimeline={videoOnTimeline} onUploadVideo={picker === "audio" || picker === "fromVideo" ? uploadFromVideo : undefined} onDiscardVideo={(id) => engine.dispatch(cmd.removeAsset(id))} onAddBlank={picker === "audio" || picker === "fromVideo" || picker === "stickers" ? undefined : inserting ? insertBlank : (c) => addBlank(c, picker === "overlay" ? "overlay" : "main")} loadMedia={loadAssetBlob} pluginsTab={picker === "main" || picker === "overlay" ? plugins.pickerTab : undefined} models={picker === "main" ? modelsEl : undefined} /> : null;
   const assetBrowser = (
     <AssetBrowser project={project} thumbs={thumbs} busy={busy} tab={btab} onTab={setBtab}
       onImport={importDialog} onFiles={(fs) => void onFiles(fs)} onAddAsset={addToTimeline} onRemoveAsset={(a) => engine.dispatch(cmd.removeAsset(a.id))}
       onAddBlank={addBlank} onAddText={(tp) => addTextAt(player.time, tp)} onImportSrt={openSubImport}
       onAddSticker={(st) => void addStickerAt(st, player.time)} onAddEffect={(id) => addEffectAt(id, player.time)}
-      onAddTransition={addTransitionNearPlayhead} onCreateCode={() => createCode()} onCreateScene={() => void createScene()} onCreateAudio={createAudio} onCreateAudioAi={openAudioAi} onAudioFromVideo={() => setPicker("fromVideo")} pluginsTab={plugins.browserTab} />
+      onAddTransition={addTransitionNearPlayhead} onCreateCode={() => createCode()} onCreateScene={() => void createScene()} onCreateAudio={createAudio} onCreateAudioAi={openAudioAi} onAudioFromVideo={() => setPicker("fromVideo")} pluginsTab={plugins.browserTab} modelsTab={modelsEl} />
   );
   useEffect(() => { setItab(preferTab.current); preferTab.current = undefined; }, [selectedId]);
   const fpsNow = project.settings.fps;

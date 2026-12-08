@@ -29,9 +29,14 @@ import { applyScenePreset, blockAction, setMood, stageScene, type Beat, type Moo
 import type { AssetVersion } from "./model";
 import { addLibraryAsset, addLibraryFile, addWorldPiece, removeLibraryFile, sceneLibrary, setSceneWind, WORLD_RECIPES } from "./sceneWorldEdit";
 import { closeAssetIds, findSceneAsset, placeSceneAsset, sceneFileTable, type SceneLibraryStore } from "./sceneAssets";
+import { sceneRefIds } from "./sceneModels";
 
-/** A scene version's media: the JSON blob at 1920×1080, no length (a scene's length is free, like a code clip's). */
-export const sceneMediaRef = (blobKey: string): AssetVersion["media"] => ({ blobKey, mime: SCENE_MIME, width: 1920, height: 1080 });
+/**
+ * A scene version's media: the JSON blob at 1920×1080, no length (a scene's length is free, like a code clip's).
+ * P110: given the scene, it also records the asset ids the scene refers to (`sceneAssets`), so "in use" checks know
+ * which scenes use a project model without reading every scene.
+ */
+export const sceneMediaRef = (blobKey: string, doc?: Pick<SceneDoc, "assets">): AssetVersion["media"] => ({ blobKey, mime: SCENE_MIME, width: 1920, height: 1080, ...(doc ? { sceneAssets: sceneRefIds(doc) } : {}) });
 
 /** The tools that change a scene (the others read it). */
 export const SCENE_EDIT_TOOLS = [

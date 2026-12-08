@@ -25,6 +25,7 @@ import * as tracking from "../domain/tracking";
 import { canMask, maskErrors, type ClipMask } from "../domain/mask";
 import { motionPathErrors, type MotionPath } from "../domain/motionPath";
 import { projectAssetProblem, removeProjectSceneAsset, setProjectSceneAsset, type ProjectSceneAsset } from "../domain/sceneAssets";
+import { libraryAssetUsers, usageText, type SceneRefsRead } from "../domain/sceneModels";
 import * as storyPaths from "../domain/storyPaths";
 import type { StoryPath } from "../domain/storyPaths";
 /** P38: throw when a "code:<assetId>" preset/kind names an asset of another role. */
@@ -155,9 +156,9 @@ export const setClipInput = (id: string, name: string, source: string | undefine
 });
 
 /** P38: Clean up project — remove unused media and old versions (only those the plan lists). One undo step. */
-export const cleanupProject = (assetIds: string[], versions: { assetId: string; versionId: string }[], bindingRefs: string[] = [], packIds: string[] = []): Command => ({
+export const cleanupProject = (assetIds: string[], versions: { assetId: string; versionId: string }[], bindingRefs: string[] = [], packIds: string[] = [], modelIds: string[] = [], sceneRefs?: SceneRefsRead): Command => ({
   label: "Clean up project",
-  apply: (p) => cleanupOps.applyCleanup(p, assetIds, versions, bindingRefs, packIds),
+  apply: (p) => cleanupOps.applyCleanup(p, assetIds, versions, bindingRefs, packIds, modelIds, sceneRefs),
 });
 
 /** #347: add (or replace) a sampler pack in the project. One undo step. */
@@ -1013,3 +1014,17 @@ export const setSceneLibraryAsset = (asset: ProjectSceneAsset, label = `Library:
 });
 /** Scene Phase 6 (#361): remove an entry of the project's 3D asset library (scenes that use it show what's missing). */
 export const removeSceneLibraryAsset = (id: string): Command => ({ label: "Remove from library", apply: (p) => removeProjectSceneAsset(p, id) });
+/**
+ * P110: delete a 3D model (any project library entry). Refused while a scene or saved block uses it, or while a
+ * scene's refs are not known, unless `force` (the user confirmed after seeing which scenes use it: those scenes show
+ * the file as missing). One undo step.
+ */
+export const deleteProjectModel = (id: string, opts: { force?: boolean; sceneRefs?: SceneRefsRead } = {}): Command => ({
+  label: "Delete 3D model",
+  apply: (p) => {
+    if (!p.sceneLibrary?.[id]) throw new Error(`No 3D model "${id}".`);
+    const u = libraryAssetUsers(p, id, opts.sceneRefs);
+    if (!opts.force && (u.scenes.length || u.blocks.length || u.unknown.length)) throw new Error(usageText(u, p.sceneLibrary));
+    return removeProjectSceneAsset(p, id);
+  },
+});

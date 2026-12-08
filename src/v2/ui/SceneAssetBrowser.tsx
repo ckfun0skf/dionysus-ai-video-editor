@@ -5,6 +5,9 @@
  * copied into the scene); scatters models; imports a file into the project library with its licence; and saves a
  * character, location or camera rig from the scene under a name for any scene of the project. Scene edits are one step
  * of the editor's undo; project library changes are one project undo step each.
+ * P110: project models show their thumbnails; removing one that scenes use asks first, naming them; a model file
+ * imported here is read like the media library's 3D models (bounds, rig, clips, thumbnail; the same file once); and a
+ * scene's embedded .glb / .vrm files can move to the project library (the scene keeps their names, so it draws as before).
  */
 import { useMemo, useRef, useState } from "react";
 import {
@@ -15,7 +18,11 @@ import { cmd, type Engine } from "../engine";
 import type { BlobStore } from "../ports";
 import { builtinAssetUrl } from "../render";
 import { polyHavenDownload, polyHavenSearch, type PolyHavenHit } from "../clipTypes";
+import { embeddedModelFiles, libraryUsage, planMoveToLibrary, projectModels, usageText } from "../domain";
+import { importProjectModel, storeMovedModels } from "../persistence";
 import { Ic } from "./Icon";
+import { renderModelThumb, useModelThumbs } from "./modelThumb";
+import { useSceneRefs } from "./ProjectModels";
 
 type Edit = (label: string, fn: (d: SceneDoc) => { doc: SceneDoc; sel?: { kind: "object"; id: string }; note?: string } | SceneDoc) => Promise<void>;
 export interface SceneLibraryHost { project: Project; engine: Engine; blobs: BlobStore }
@@ -34,8 +41,9 @@ const dataUrlBlob = (u: string) => { const mime = /^data:([^;,]*)/.exec(u)?.[1] 
 const scatterRecipe = (a: SceneAssetInfo) => worldRecipe(a.tags.includes("pine") || a.tags.includes("conifer") ? "forest" : a.tags.includes("tree") ? "trees" : a.tags.includes("grass") ? "grass" : a.tags.includes("flower") ? "flowers" : a.tags.includes("bush") || a.tags.includes("hedge") ? "bushes" : a.tags.includes("reed") ? "reeds" : "rocks")!;
 
 /** A thumbnail: the built-in sheet's cell, or the kind's icon. */
-function Thumb({ a }: { a: SceneAssetInfo }) {
+function Thumb({ a, url }: { a: SceneAssetInfo; url?: string }) {
   const S = 56;
+  if (url) return <span className="v2-asset-thumb" aria-hidden style={{ backgroundImage: `url(${url})`, backgroundSize: "cover", backgroundPosition: "center" }} />;
   if (a.thumb === undefined) return <span className="v2-asset-thumb v2-asset-icon" aria-hidden><Ic g={KIND_ICON[a.kind] ?? "scene"} size={26} /></span>;
   const { cell, cols } = BUILTIN_THUMB_SHEET, k = S / cell;
   return <span className="v2-asset-thumb" aria-hidden style={{ backgroundImage: `url(${builtinAssetUrl(BUILTIN_THUMB_SHEET.file)})`, backgroundSize: `${cols * cell * k}px auto`, backgroundPosition: `-${(a.thumb % cols) * cell * k}px -${Math.floor(a.thumb / cols) * cell * k}px` }} />;
@@ -55,6 +63,13 @@ export function SceneAssetBrowser({ doc, edit, host, selected }: { doc: SceneDoc
   const lib = project.sceneLibrary;
   const refs = sceneAssetRefs(doc);
   const inScene = new Set(Object.values(refs));
+  // P110: thumbnails of the project's models; who uses a project asset (asked before removing it).
+  const models = useMemo(() => projectModels(lib), [lib]);
+  const thumbs = useModelThumbs(models, blobs);
+  const sceneRefs = useSceneRefs(project, blobs);
+  const [removing, setRemoving] = useState<string>();
+  const embedded = embeddedModelFiles(doc);
+  const [moving, setMoving] = useState(false);
 
   const list = useMemo(() => {
     const f = FILTERS.find((x) => x.id === filter);
@@ -121,10 +136,35 @@ export function SceneAssetBrowser({ doc, edit, host, selected }: { doc: SceneDoc
     const p = pending; if (!p) return;
     const license = lic.license === "other" ? lic.other.trim() : lic.license;
     const blob = dataUrlBlob(p.url);
+    if (/\.(glb|vrm)$/i.test(p.name) && (p.kind === "model" || p.kind === "character" || p.kind === "animation")) {
+      // P110: read like a media-library model (metadata, thumbnail; the same file is stored once).
+      const r = await importProjectModel(blobs, lib, [{ name: p.name, blob }], { title: p.title || p.name, ...(p.kind !== "model" ? { kind: p.kind } : {}), license, ...(lic.author ? { author: lic.author } : {}), ...(lic.source ? { source: lic.source } : {}), thumb: renderModelThumb });
+      setPending(undefined);
+      if ("error" in r) { setNote(r.error); return; }
+      const ok = r.reused || engine.dispatch(cmd.setSceneLibraryAsset(r.entry, `Import 3D model ${r.entry.title}`));
+      setNote(ok ? (r.reused ? r.warnings[r.warnings.length - 1] : `${r.entry.title} is in the project library (stored once for every scene).`) : "Couldn't import it.");
+      return;
+    }
     const id = projectAssetId(lib, p.title || p.name.replace(/\.[^.]+$/, ""));
     const ok = await store({ id, title: p.title || p.name, kind: p.kind, license, ...(lic.author ? { author: lic.author } : {}), ...(lic.source ? { source: lic.source } : {}), file: { name: p.name, mime: blob.type, bytes: blob.size }, createdAt: new Date().toISOString() }, blob);
     setPending(undefined);
     setNote(ok ? `${p.title || p.name} is in the project library (stored once for every scene).` : "Couldn't import it.");
+  };
+
+  /** P110: embedded model files → project models (one project undo step), then the scene refers to them (one scene step). */
+  const moveToLibrary = async () => {
+    setMoving(true);
+    try {
+      const plan = planMoveToLibrary(doc, lib);
+      if (!plan.moves.length) { setNote(plan.skipped.map((x) => `${x.file}: ${x.why}`).join(" ") || "Nothing to move."); return; }
+      const entries = await storeMovedModels(blobs, plan.moves, renderModelThumb);
+      if (entries.length && !engine.dispatch(entries.map((e) => cmd.setSceneLibraryAsset(e)), `Library: ${entries.length} 3D model${entries.length === 1 ? "" : "s"} from the scene`)) { setNote("Couldn't add them to the project library."); return; }
+      const lib2 = engine.getState().project.sceneLibrary;
+      await edit("move models to project library", (d) => {
+        const p2 = planMoveToLibrary(d, lib2);
+        return { doc: p2.doc, note: `Moved ${p2.moves.map((m) => m.file).join(", ")} to the project library${p2.skipped.length ? ` (kept: ${p2.skipped.map((x) => x.file).join(", ")})` : ""}.` };
+      });
+    } finally { setMoving(false); }
   };
 
   const objects = Array.isArray(doc.objects) ? doc.objects : [];
@@ -152,19 +192,30 @@ export function SceneAssetBrowser({ doc, edit, host, selected }: { doc: SceneDoc
       </ul>
     </div> : <ul className="v2-asset-grid" aria-label="Assets" data-testid="scene-asset-grid">
       {list.slice(0, 120).map((a) => <li key={`${a.origin}:${a.id}`} className="v2-asset-card" data-asset={a.id} title={`${a.title} — ${a.tags.join(", ")}${a.author ? ` · ${a.author}` : ""} · ${a.license}`}>
-        <Thumb a={a} />
+        <Thumb a={a} url={a.origin === "project" ? thumbs[a.id] : undefined} />
         <span className="v2-asset-name">{a.title}</span>
         <small>{a.block ? a.kind : `${a.kind} · ${kb(a.bytes)}`}{a.origin === "project" ? " · project" : ""}{inScene.has(a.id) ? " · in scene" : ""}</small>
         <span className="v2-asset-actions">
           <button type="button" className="v2-btn" data-use={a.id} onClick={() => use(a)}>{a.kind === "hdri" ? "Sky" : a.kind === "animation" ? "Add clip" : a.block ? "Place" : "Add"}</button>
           {a.kind === "model" && <button type="button" className="v2-btn" data-scatter={a.id} onClick={() => use(a, "scatter")} title="Scatter copies over the ground">Scatter</button>}
-          {a.origin === "project" && <button type="button" className="v2-icon" aria-label={`Remove ${a.title} from the project library`} onClick={() => engine.dispatch(cmd.removeSceneLibraryAsset(a.id))}><Ic g="🗑" size={14} /></button>}
+          {a.origin === "project" && <button type="button" className="v2-icon" aria-label={`Remove ${a.title} from the project library`} onClick={() => { const u = libraryUsage(project, sceneRefs).byId.get(a.id); if (u?.scenes.length || u?.blocks.length) setRemoving(a.id); else engine.dispatch(cmd.removeSceneLibraryAsset(a.id)); }}><Ic g="🗑" size={14} /></button>}
         </span>
       </li>)}
       {!list.length && <li className="v2-abnote">Nothing matches{source === "project" ? " in this project’s library" : ""}.</li>}
     </ul>}
     {note && <p className="v2-abnote" role="status">{note}</p>}
+    {removing && lib?.[removing] && <div className="v2-sed-form v2-model-confirm" role="alertdialog" aria-label={`Remove ${lib[removing].title}?`} data-testid="scene-library-remove-confirm">
+      <p><b>Remove {lib[removing].title} from the project?</b> {usageText({ ...(libraryUsage(project, sceneRefs).byId.get(removing) ?? { scenes: [], blocks: [] }) }, lib)} Those scenes will show it as a missing file until you undo.</p>
+      <span className="v2-sed-row">
+        <button type="button" className="v2-btn danger" onClick={() => { engine.dispatch(cmd.removeSceneLibraryAsset(removing)); setRemoving(undefined); }}>Remove anyway</button>
+        <button type="button" className="v2-btn" onClick={() => setRemoving(undefined)}>Keep it</button>
+      </span>
+    </div>}
 
+    {embedded.length > 0 && <div className="v2-sed-form" data-testid="scene-move-to-library">
+      <p className="v2-abnote">This scene embeds {embedded.length} model file{embedded.length === 1 ? "" : "s"} ({embedded.join(", ")}). Move {embedded.length === 1 ? "it" : "them"} to the project library: stored once, usable by every scene, and this scene draws exactly as before.</p>
+      <button type="button" className="v2-btn" disabled={moving} onClick={() => void moveToLibrary()}><Ic g="⇪" size={16} /> {moving ? "Moving…" : "Move to project library"}</button>
+    </div>}
     {Object.keys(refs).length > 0 && <>
       <p className="v2-abnote">Used by reference in this scene:</p>
       <ul className="v2-scene-list" aria-label="Scene asset refs" data-testid="scene-asset-refs">
