@@ -1103,8 +1103,10 @@ const SCENE_CLIP_JS = `dionysus.clip({
     worldFrame = { s, cam: camera };
     for (const o of s.objects) { const n = nodes.get(o.id); if (n) applyObject(n, o, time); }
     applyHolds(s.objects);
-    // Scene Phase 10 (#365): the depth the water's shoreline reads (only scenes with a shore).
-    if (shoreWaters.length) renderShoreDepth(rw, rh);
+    // Scene Phase 10 (#365): the depth the water's shoreline reads (only scenes with a shore); P107 / P108: the god rays
+    // and the lamp halos read it too (only scenes with them).
+    depthFresh = false;
+    if (shoreWaters.length || halos.length || (post && post.rays)) renderShoreDepth(rw, rh);
     if (post) renderPost(s, rw, rh, ss, time);
     else renderer.render(scene, camera);
   },
