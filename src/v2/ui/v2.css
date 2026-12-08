@@ -2188,3 +2188,13 @@ select.v2-tp-field { -webkit-appearance: none; appearance: none; padding-right: 
 .v2-sed-field textarea { width: 100%; box-sizing: border-box; min-height: 64px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: #0000002a; color: var(--text); font: 14px/1.4 system-ui; resize: vertical; }
 .v2-app .v2-sed-shot { border: 1px solid #5ad1c866; background: #5ad1c822; color: var(--text); padding: 0 4px; text-align: left; display: inline-flex; align-items: center; gap: 3px; }
 .v2-sed-shotstrip .v2-sed-corner { overflow: hidden; padding-left: 8px; color: var(--muted); }
+
+/* P105 / P106 (scene gaps): shot clips on the timeline; framing guides over the Shot view (editor only, never rendered). */
+.v2-sed-shotclips { margin: 0 0 12px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+.v2-sed-guides { position: absolute; z-index: 4; pointer-events: none; overflow: visible; }
+.v2-sed-guides .v2-sed-guide-under { stroke: rgba(0,0,0,.45); }
+.v2-sed-guides .v2-sed-guide-line { stroke: rgba(255,255,255,.8); }
+.v2-sed-guides text { fill: rgba(255,255,255,.85); font: 10px/1 system-ui; paint-order: stroke; stroke: rgba(0,0,0,.6); stroke-width: 2px; }
+.v2-app .v2-scene-editor button.v2-icon.v2-sed-guidebtn.is-on { color: var(--accent); }
+.v2-sed-guidemenu { left: 0; right: auto; }
+.v2-sed-guidemenu .v2-abnote { margin: 4px 10px 6px; max-width: 220px; }

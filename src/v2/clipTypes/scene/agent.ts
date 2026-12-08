@@ -17,7 +17,7 @@ import {
   newId, newSceneFromInput, ops, parseScene, presetSummary, reviewTimes, SCENE_MIME, SCENE_PALETTES, SCENE_POST_PRESETS, SCENE_PRESETS, sceneCameraDefs, sceneForAgent,
   sceneMediaRef, sceneObjectsForAgent, secondsToTicks, SET_PIECES, setSceneShots, STAGE_SPOTS, ticksToSeconds, TIMES_OF_DAY, timelineReview, validateScene, versionOfPlacement,
   emptyScene, sceneCredits, sceneLibrary, WORLD_RECIPES,
-  sceneShotLabel, sceneShotRanges, splitSceneClipIntoShots,
+  sceneShotLabel, sceneShotRanges, splitSceneClipIntoShots, parseSceneGuides, sceneGuidesOf, type SceneGuide,
   sceneBrief, sceneDetail, sceneDiff, sceneObjectsSummary, sceneTemplateList, templateFromScene, templateOverridesProblem, sceneFromTemplate, SCENE_PALETTES as PALETTES, SCENE_POST_PRESETS as POSTS, TIMES_OF_DAY as TIMES,
   type TemplateOverrides, type TemplateReport,
   contrastVerdict, filmSequence, filmShot, fixLight, reviewShotText, type FilmShotInput, type FilmShotReport, type FilmSequenceInput, type ShotLine,
@@ -203,7 +203,7 @@ function reviewProject(p: Project, pl: Placement, asset: Project["assets"][strin
 }
 
 /** Scene Phase 4: render stills at `times` as a labelled contact sheet (the host draws it) and add brightness checks. */
-async function reviewScene(api: ClipAgentApi, p: Project, pl: Placement, asset: Project["assets"][string], doc: SceneDoc, times: number[], checks: SceneCheck[], camera: string | undefined, clipId: string, maxWidth: number, out: (v: unknown) => string = json): Promise<ClipAgentResult> {
+async function reviewScene(api: ClipAgentApi, p: Project, pl: Placement, asset: Project["assets"][string], doc: SceneDoc, times: number[], checks: SceneCheck[], camera: string | undefined, clipId: string, maxWidth: number, out: (v: unknown) => string = json, guides: SceneGuide[] = []): Promise<ClipAgentResult> {
   if (!api.stills) return fail("Rendering stills isn't available here (open the project in the app); check_scene runs the checks without rendering.");
   const view: SceneDoc = camera ? setSceneShots(doc, [{ at: 0, camera }]) : doc;
   const key = `scene-review/${asset.id}/${newId("rev")}`;
@@ -211,7 +211,7 @@ async function reviewScene(api: ClipAgentApi, p: Project, pl: Placement, asset: 
   const cams = times.map((t) => camera ?? activeCameraAt(doc, t));
   const marked = times.map((t) => checks.some((c) => c.level === "warning" && Math.abs(c.at - t) < 1e-6));
   const r = await api.stills(proj, times.map((t) => secondsToTicks(t)), {
-    sheetWidth: Math.max(320, Math.min(2048, Math.round(maxWidth))), labels: times.map((t, i) => `${i + 1}. ${t.toFixed(2)}s · ${cams[i]}`), marked,
+    sheetWidth: Math.max(320, Math.min(2048, Math.round(maxWidth))), labels: times.map((t, i) => `${i + 1}. ${t.toFixed(2)}s · ${cams[i]}`), marked, ...(guides.length ? { guides } : {}),
     extraBlobs: { [key]: new Blob([JSON.stringify(view)], { type: SCENE_MIME }) },
   });
   const all = [...checks];
@@ -487,7 +487,14 @@ export async function runSceneTool(name: string, a: Record<string, unknown>, api
       return { ok: true, changed: false, text: out({ clipId, times, problems: all.map(({ at, kind, level, camera: c, objects, message, fix }) => ({ at, kind, level, ...(c ? { camera: c } : {}), ...(objects?.length ? { objects } : {}), message, ...(fix ? { fix } : {}) })),
         summary: warn ? `${warn} problem${warn === 1 ? "" : "s"} to fix.` : `No problems${light ? "; light measured" : ""}${all.length ? " (notes only)" : ""}.` }) };
     }
-    return reviewScene(api, p, pl, asset, doc, times, checks, camera, clipId, typeof a.maxWidth === "number" ? a.maxWidth : legacy ? 1280 : 640, out);
+    // P106: framing guides over the frames: guides (a list, true for the scene's or thirds + title safe), else the scene's own.
+    let guides = sceneGuidesOf(doc);
+    if (a.guides !== undefined) {
+      const g = a.guides === true ? (guides.length ? guides : ["thirds", "title-safe"] as SceneGuide[]) : parseSceneGuides(a.guides);
+      if ("error" in g) return fail(g.error);
+      guides = g;
+    }
+    return reviewScene(api, p, pl, asset, doc, times, checks, camera, clipId, typeof a.maxWidth === "number" ? a.maxWidth : legacy ? 1280 : 640, out, guides);
   }
   // P105: one timeline clip per shot (the same scene asset; saving any of them updates all of them).
   if (name === "split_scene_shots") {

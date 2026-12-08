@@ -13,6 +13,7 @@ import { lumaStats, captions, cleanup, clipVersion, DEFAULT_SOURCE, INPUT_TYPES,
 
 import { getPreset, listPresets } from "../../registry";
 import { tracking, sourceAt, ticksToSeconds, masking, motion, storyPaths, type Box, type MotionTrack, type NamedTrack, type TrackMask } from "../../domain";
+import { drawGuides, type SceneGuide } from "../../domain";
 import { makeTrackAnalyse, nearestIndex, rangeTrack, trackTicks } from "../trackAnalyse";
 
 /** P39: the analyser track_clip uses (tests swap it; jsdom can't decode video). */
@@ -62,7 +63,7 @@ const still = { kind: "wall" as const, now: () => 0 };
 /** Scene Phase 4: columns of a contact sheet of `n` frames. */
 const sheetCols = (n: number) => Math.max(1, Math.ceil(Math.sqrt(n * 1.3)));
 /** Scene Phase 4: frames → one captioned contact sheet (JPEG) and each frame's brightness. */
-function stillsSheet(frames: HTMLCanvasElement[], labels: string[], marked: boolean[], image = true): { image?: { data: string; mimeType: string }; luma: ({ mean: number; dark: number; bright: number; contrast?: number } | undefined)[] } {
+function stillsSheet(frames: HTMLCanvasElement[], labels: string[], marked: boolean[], image = true, guides: readonly SceneGuide[] = []): { image?: { data: string; mimeType: string }; luma: ({ mean: number; dark: number; bright: number; contrast?: number } | undefined)[] } {
   const luma = frames.map((f) => { try { const g = f.getContext("2d"); return g ? lumaStats(g.getImageData(0, 0, f.width, f.height).data, image ? 7 : 2) : undefined; } catch { return undefined; } });
   // Scene Phase 8 (#363): the text-first review measures brightness and contrast only (no sheet).
   if (!frames.length || !image) return { luma };
@@ -74,6 +75,7 @@ function stillsSheet(frames: HTMLCanvasElement[], labels: string[], marked: bool
   frames.forEach((f, i) => {
     const x = (i % cols) * cellW, y = Math.floor(i / cols) * (cellH + label);
     g.drawImage(f, x, y);
+    if (guides.length) drawGuides(g, guides, x, y, cellW, cellH); // P106: after the light was measured
     g.fillStyle = marked[i] ? "#ffb347" : "#eee"; g.fillText(`${labels[i] ?? ""}${marked[i] ? " ⚠" : ""}`, x + 4, y + cellH + label / 2);
   });
   const data = jpeg(sheet);
@@ -836,7 +838,7 @@ export async function runTimelineTool(engine: Engine, source: FrameSource | unde
       const src = o.extraBlobs && blobs ? playerFrameSource(withExtraBlobs(blobs, o.extraBlobs)) : source ?? playerFrameSource(blobs!);
       // Scene Phase 8 (#363): image false = a tiny offscreen frame per time (160 px wide at most) for the histogram only.
       const w = o.image === false ? Math.min(160, o.sheetWidth) : Math.floor(o.sheetWidth / sheetCols(ticks.length));
-      return stillsSheet(await src.frames(p, ticks, w), o.labels, o.marked ?? [], o.image !== false);
+      return stillsSheet(await src.frames(p, ticks, w), o.labels, o.marked ?? [], o.image !== false, o.guides);
     } : undefined;
     return owner.agent.run(name, a, { project, edit: (label, apply) => engine.dispatch({ label, apply }, name), ...(blobs ? { blobs } : {}), ...(stills ? { stills } : {}) });
   }

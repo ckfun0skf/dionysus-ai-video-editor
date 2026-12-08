@@ -22,7 +22,9 @@ import {
   type SceneWind, type WorldRecipe,
   SCENE_SHADOW_TYPES, SCENE_STYLE_PRESETS, SCENE_STYLES, setSceneStyle, SAMPLE_SCENE,
   sceneShotGroup, sceneShotRanges,
+  guideShapes, SCENE_GUIDE_WORDS, SCENE_GUIDES, sceneGuidesOf, sceneViewfinderOn, setSceneEditorPrefs, toggleSceneGuide,
 } from "../domain";
+import { SceneGuideOverlay } from "./SceneGuideOverlay";
 import { cmd, type Engine } from "../engine";
 import type { BlobStore } from "../ports";
 import { readAttachedFiles } from "./CodeEditor";
@@ -33,7 +35,7 @@ import { SceneShotSection } from "./SceneShotPanel";
 import { SceneAssetFiles } from "../render";
 import { cachedSceneDoc, rememberSceneDoc, sceneVersion } from "./sceneAsset";
 import { sceneDraftKey, sceneDrafts, type SceneDraft, type SceneDraftStore } from "./sceneDrafts";
-import { SceneEditView, type EditDragPhase, type EditViewApi, type EditViewOpts, type SceneScriptIssue } from "./SceneEditView";
+import { CAM_PICK, SceneEditView, type EditDragPhase, type EditViewApi, type EditViewOpts, type EditViewfinder, type SceneScriptIssue } from "./SceneEditView";
 import { Sheet } from "./Sheet";
 import { ConfirmDialog } from "./Timeline";
 
@@ -168,6 +170,8 @@ export function SceneEditor(props: SceneEditorProps) {
   const [scriptIssues, setScriptIssues] = useState<SceneScriptIssue[]>([]);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  /** P106: the framing guides menu. */
+  const [guidesOpen, setGuidesOpen] = useState(false);
   const [pps, setPps] = useState(mobile ? 64 : 96);
   /** P80: which dialog is open: the Save choice, the discard confirmation, or the draft restore prompt. */
   const [dialog, setDialog] = useState<"save" | "discard" | "leave" | { restore: SceneDraft }>();
@@ -249,6 +253,7 @@ export function SceneEditor(props: SceneEditorProps) {
   }, [stored, blobKey, version?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const doc = work?.doc;
+  const guides = sceneGuidesOf(doc);
   const dirty = !!work && work.doc !== work.saved;
   // P81a: selecting a move / rotate / scale event picks the matching gizmo.
   useEffect(() => {
@@ -736,6 +741,20 @@ export function SceneEditor(props: SceneEditorProps) {
       <button type="button" className={`v2-icon v2-sed-snap ${snapOn ? "is-on" : ""}`} aria-pressed={snapOn} aria-label="Snap" title={`Snapping ${snapOn ? "on" : "off"}: edges land on the playhead, other events and whole frames (hold Alt while dragging to flip)`} onClick={() => setSnapOn((x) => !x)}><Ic g="🧲" size={18} /></button>
       {draft && <span className={`v2-sed-drag ${draft.problem ? "is-bad" : ""}`} role="status" data-testid="scene-drag-status">{draft.problem
         ?? `${draft.at}s${draft.dur ? ` → ${+(draft.at + draft.dur).toFixed(3)}s` : ""}${draft.snappedTo !== undefined ? " · snapped" : ""}${draft.target ? ` · to ${draft.target}` : ""}`}</span>}
+      {/* P106: framing guides (Shot view, Arrange viewfinder) and the viewfinder; kept in the scene's "editor", never rendered. */}
+      <div className="v2-sed-addwrap">
+        <button type="button" className={`v2-icon v2-sed-guidebtn${guides.length ? " is-on" : ""}`} aria-expanded={guidesOpen} aria-label="Framing guides" data-testid="scene-guides-button"
+          title={`Framing guides${guides.length ? `: ${guides.map((g) => SCENE_GUIDE_WORDS[g][0]).join(", ")}` : ""} (shown in the editor only, never in the video)`} onClick={() => setGuidesOpen((x) => !x)}><Ic g="guides" size={18} /></button>
+        {guidesOpen && <div className="v2-sed-addmenu v2-sed-guidemenu" role="menu" aria-label="Framing guides">
+          {SCENE_GUIDES.map((g) => <button key={g} type="button" role="menuitemcheckbox" aria-checked={guides.includes(g)} data-guide={g} title={SCENE_GUIDE_WORDS[g][1]}
+            onClick={() => void edit(`${guides.includes(g) ? "hide" : "show"} ${SCENE_GUIDE_WORDS[g][0].toLowerCase()}`, (d) => toggleSceneGuide(d, g))}>
+            <Ic g={guides.includes(g) ? "✓" : "guides"} size={16} /> {SCENE_GUIDE_WORDS[g][0]}</button>)}
+          <button type="button" role="menuitemcheckbox" aria-checked={sceneViewfinderOn(doc)} data-guide="viewfinder" title="In Arrange, a small picture through the selected camera (or the one seen now) in a corner"
+            onClick={() => void edit(sceneViewfinderOn(doc) ? "hide viewfinder" : "show viewfinder", (d) => setSceneEditorPrefs(d, { viewfinder: !sceneViewfinderOn(d) }))}>
+            <Ic g={sceneViewfinderOn(doc) ? "✓" : "camera"} size={16} /> Viewfinder in Arrange</button>
+          <p className="v2-abnote">Guides show in the editor only: never in the preview's export or the video.</p>
+        </div>}
+      </div>
       <div className="v2-sed-viewtoggle" role="group" aria-label="Preview">
         <button type="button" aria-pressed={view === "camera"} aria-label={ws ? "Shot (camera view)" : "Camera view"} title="Camera view: the shot as the clip renders it" onClick={() => setView("camera")}><Ic g="camera" size={18} /><span>{ws || mobile ? "Shot" : "Camera view"}</span></button>
         <button type="button" aria-pressed={view === "edit"} aria-label={ws ? "Arrange (edit view)" : "Edit view"} title="Arrange (Edit view): look around the scene, tap things and drag them to move, turn or resize them" onClick={() => setView("edit")}><Ic g="move3d" size={18} /><span>{ws ? "Arrange" : mobile ? "Edit" : "Edit view"}</span></button>
@@ -780,6 +799,8 @@ export function SceneEditor(props: SceneEditorProps) {
   };
   const onPick = (id: string | null) => {
     if (!id) { setSel({ kind: "scene" }); return; }
+    // P106: another camera's body: select it (the viewfinder then shows its picture).
+    if (id.startsWith(CAM_PICK)) { setSel({ kind: "cam", id: id.slice(CAM_PICK.length) }); return; }
     if (id === SCENE_CAMERA || id === GIZMO_CAMERA_TARGET) {
       const part = id === GIZMO_CAMERA_TARGET ? "target" : "position";
       setCamPart(part);
@@ -806,10 +827,18 @@ export function SceneEditor(props: SceneEditorProps) {
       : mobile ? "Tap an object to select it · one finger orbits · two fingers pan and zoom" : "Click an object to select it · drag to orbit · right-drag to pan · wheel to zoom";
   // P82: on the phone the hint is a strip under the Edit view (over the 3D view it covered handles near the top).
   const gzInfoEl = <p className={`v2-sed-gzinfo${mobile ? " is-strip" : ""}`} role="status" data-testid="scene-gizmo-info" title={gzInfo}>{gzInfo}</p>;
+  // P106: the viewfinder in Arrange: the selected camera (or the camera of a selected camera event), else the one seen now.
+  const vfId = sel.kind === "cam" ? sel.id : sel.kind === "camera" ? SCENE_CAMERA : sel.kind === "event" && selEventNow && cameraKeyOf(doc, selEventNow.obj) ? selEventNow.obj : undefined;
+  const camName = (id: string) => (id === SCENE_CAMERA ? "Camera" : sceneCameraDefs(editDoc).find((c) => c.id === id)?.name || id);
+  const seenNow = viewState.current.s.cameraId;
+  const viewfinder: EditViewfinder | null = sceneViewfinderOn(doc) ? {
+    ...(vfId ? { camera: vfId } : {}), shapes: guideShapes(guides),
+    label: vfId ? `${camName(vfId)}${vfId === (seenNow ?? SCENE_CAMERA) ? " · seen now" : ""}` : `Seen at ${viewAt}s: ${camName(seenNow ?? SCENE_CAMERA)}`,
+  } : null;
   const editView = view === "edit" && (
     <div className="v2-sed-editview" data-testid="scene-edit-view">
       <SceneEditView doc={viewResolved.from === editDoc && viewResolved.doc ? viewResolved.doc : editDoc} state={viewState.current.s} sel={gzSel} opts={gzOpts} touch={mobile} onPick={onPick} onDrag={onGizmo} api={viewApi}
-        lights={editLights} aspect={aspect} onScriptIssues={setScriptIssues} />
+        lights={editLights} aspect={aspect} onScriptIssues={setScriptIssues} viewfinder={viewfinder} />
       {gzSel === SCENE_CAMERA || gzSel === GIZMO_CAMERA_TARGET ? <div className="v2-sed-chips is-modes" role="toolbar" aria-label="Camera gizmo">
         {gzChip("Move camera", "camera", camPart === "position", () => setCamPart("position"), "Move the camera (its position)", false)}
         {gzChip("Move look-at point", "track", camPart === "target", () => setCamPart("target"), "Move the point the camera looks at", false)}
@@ -831,6 +860,7 @@ export function SceneEditor(props: SceneEditorProps) {
     </div>
   );
   const viewHost = !mobile && editView && !ws ? props.viewHost?.() : undefined;
+  const guideOverlay = view === "camera" && guides.length > 0 && <SceneGuideOverlay guides={guides} />;
   // P104: with something movable selected in the Shot view, one tap goes to Arrange (direct manipulation in the viewport).
   const movable = sel.kind === "object" || sel.kind === "camera" || (sel.kind === "light" && !!selLight && lightHasPosition(selLight));
   const stageHint = ws && view === "camera" && movable && <button type="button" className="v2-sed-stagehint" data-testid="scene-stage-hint" onClick={() => setView("edit")}
@@ -946,7 +976,7 @@ export function SceneEditor(props: SceneEditorProps) {
       {header}
       {banner}
       {ws ? (mobile ? <>
-        <div className="v2-sed-stage" data-testid="scene-stage">{props.preview}{editView}{stageHint}</div>
+        <div className="v2-sed-stage" data-testid="scene-stage">{props.preview}{guideOverlay}{editView}{stageHint}</div>
         {editView && gzInfoEl}
         {toolbar}
         <div className="v2-sed-body">{tracksEl}</div>
@@ -955,7 +985,7 @@ export function SceneEditor(props: SceneEditorProps) {
         {partSheet}
       </> : <>
         <div className="v2-sed-main">
-          <div className="v2-sed-stage" data-testid="scene-stage">{props.preview}{editView}{stageHint}</div>
+          <div className="v2-sed-stage" data-testid="scene-stage">{props.preview}{guideOverlay}{editView}{stageHint}</div>
           {panel}
         </div>
         {toolbar}
