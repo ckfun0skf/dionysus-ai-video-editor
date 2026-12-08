@@ -3528,6 +3528,36 @@
           "title": "3D scene editor UX review (desktop 1440 and phone 375, docs/v2/ux/SCENE_EDITOR_UX_REVIEW.md with before/after screenshots): 3D scenes get their own 3D tab (asset browser and phone Add media; New 3D scene opens the editor at once) instead of living under Code; a guided Start page (choose a place, pick a style, film a shot, watch it; ticked as the scene shows them); the desktop panel shows one page at a time (Start, Place, Style, Film, Direct, World, Lights, Settings) instead of a 5,800 px column; phone tools in task order; Style cards and one-tap time of day; plain words on event blocks (Move, Turn, Fade …); the scene timeline shows cameras, people and what moves (+ N more); an Add menu by intent (people, nature, shapes, then files and code under Advanced); Shot / Arrange with a Move it in Arrange hint; the untouched demo is replaced without asking. Fixes: the playhead moves into the clip when the editor opens, the workspace preview canvas binds to the player when it mounts, the shot strip and text boxes are styled. Nothing removed (initialTab all keeps the single-column form). Tests: ui/sceneWorkspaceUx.test.tsx.",
           "status": "in_progress",
           "progress": 90
+        },
+        {
+          "id": "P105-SCENE-SHOT-CLIPS",
+          "title": "Scene gaps: split a 3D scene clip into one timeline clip per shot (domain/sceneShotSplit.ts); dionysus.scene/1 unchanged (the pieces carry a sceneShot { group, index, camera, name? } tag on the Placement). Each piece plays its shot's time range of the same scene version (in point = the shot's at; before the first shot the default camera is a piece), so the timeline plays the same frames. Saving the scene from any piece reaches the whole group: mode new moves the group to the new version (other clips of the asset stay pinned), replace updates the version they all show, and a save that moves, adds or removes a shot re-cuts the group in place in the same undo step (pieces keep their ids by shot; a group moved or trimmed apart is kept and says so). Editor: Split into shots in the clip's context menu and Film \u203a Shot clips on the timeline; the clip name shows its shot. Agent: split_scene_shots { clipId }; edit tools report shotClips. Docs SCENE_FORMAT.md (P105\u2013P109), WEB_MCP.md, guide rule, golden. Tests: domain/sceneShotSplit.test.ts, ui/agent/sceneShotClips.test.ts, ui/sceneGapsUi.test.tsx.",
+          "status": "done",
+          "progress": 100
+        },
+        {
+          "id": "P106-SCENE-FRAMING-GUIDES",
+          "title": "Scene gaps: framing guides and camera viewfinders in the 3D scene editor (domain/sceneGuides.ts); new optional editor { guides: thirds | action-safe | title-safe | center, viewfinder } in dionysus.scene/1 that only the editor reads (the page key ignores it; never in frames, preview or export). Safe areas per SMPTE ST 2046-1 (93 % / 90 %). The Shot view draws the guides as an SVG over the picture (ui/SceneGuideOverlay.tsx); the Arrange view draws every world.cameras camera as a body with its view cone (click to select) and a viewfinder in a corner through the selected camera, else the one seen at the playhead, with the guides (render/sceneEditPage.ts). Toolbar Guides menu (desktop and phone). Agent: set_scene_world { guides, viewfinder }, review_scene { guides } draws them on the sheet. Tests: domain/sceneGuides.test.ts, render/sceneEditPage.test.ts, ui/sceneGapsUi.test.tsx.",
+          "status": "done",
+          "progress": 100
+        },
+        {
+          "id": "P107-SCENE-GODRAYS-OFFSCREEN",
+          "title": "Scene gaps: god rays keep going when the sun leaves the frame. The rays pass reads the scene depth pre-pass (the one water shores use; now also run for halos and rays) and adds the sky's glow around the true sun direction beyond the edge, fading with the angle as the camera turns away; the march is clamped to 1.2 frame widths. With the sun in view the rays are exactly as before (render/sceneStylePage.ts). Test: render/scenePageLook.test.ts.",
+          "status": "done",
+          "progress": 100
+        },
+        {
+          "id": "P108-SCENE-HALO-OCCLUSION",
+          "title": "Scene gaps: lamp halos no longer show through walls. Each halo sprite reads the scene depth and fades softly where the scene in front is nearer than the lamp (a smoothstep over the halo's size, so the lamp's own housing and a wall it touches don't cut it hard) instead of the hard depth test; a halo in open air is as before (render/sceneStylePage.ts). Test: render/scenePageLook.test.ts.",
+          "status": "done",
+          "progress": 100
+        },
+        {
+          "id": "P109-SCENE-VRM-BROWSER",
+          "title": "Scene gaps: VRM and humanoid GLB characters checked in a real browser with a small humanoid made in code (domain/__fixtures__/humanoidModel.ts, CC0, no download): VRM 1.0 (VRMC_vrm), VRM 0.x (turned like 1.0) and a Mixamo-named GLB; every required humanoid bone, blink / aa expressions, the auto rig. Test: render/humanoidModel.test.ts (three-vrm in Node); browser check with headless Chrome.",
+          "status": "in_progress",
+          "progress": 80
         }
       ]
     }

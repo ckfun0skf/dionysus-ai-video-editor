@@ -870,9 +870,9 @@ cel-shaded* → anime; *painterly, painted, BotW-like, Zelda, Ghibli, gouache* �
 | `material.face` | cel: face shadow control 0–1 on meshes named like *face* / *head* (the mannequin's head, a VRM's face): they shade by the head's facing (skinned too) instead of their normals, so the face takes one clean shadow line and no self-shadow blotches |
 | `material.grain` | painted texture 0–1 (standard, toon, cel): brushy breaks in the colour and the light's edge, fixed in world space |
 | `material.flat` | `true`: flat (faceted) shading |
-| `light.halo` | point lights: `true` or `{ size (units, default 1.2), strength 0–5 (default 0.8) }` — a glow in the air around the lamp (light fog) that follows the light's colour and intensity every frame |
+| `light.halo` | point lights: `true` or `{ size (units, default 1.2), strength 0–5 (default 0.8) }` — a glow in the air around the lamp (light fog) that follows the light's colour and intensity every frame; a wall or object between the camera and the lamp hides it softly (P108) |
 | `world.shadows` | `{ type: "pcf" (default, as before) \| "pcfsoft" \| "vsm" }` — `vsm` blurs each shadow by its light's `shadow.radius` (the softest) |
-| `world.post.godRays` | `true` or `{ strength 0–3 (0.6), decay 0.8–1 (0.96), density 0.1–2 (0.8), threshold 0–4 (0.75) }` — light shafts from the sun (the sky's, else the first aimed directional light) through bright gaps; they fade as the sun leaves the frame or sets |
+| `world.post.godRays` | `true` or `{ strength 0–3 (0.6), decay 0.8–1 (0.96), density 0.1–2 (0.8), threshold 0–4 (0.75) }` — light shafts from the sun (the sky's, else the first aimed directional light) through bright gaps; when the sun leaves the frame the shafts carry on from the sky's glow beyond the edge and fade as the sun turns away or sets (P107) |
 | `world.post.paint` | 0–1: painterly brush strokes (a Kuwahara filter) |
 | `world.post.paper` | 0–1: paper / canvas texture over the picture |
 | `world.post.tiltShift` | 0–1: blur away from the middle band (a miniature look) |
@@ -896,6 +896,51 @@ with its light edge, softness, shadow colour and face shading, **Painted texture
 
 **Agent tools**: `set_scene_world { style, shadows }`, `set_scene_light { halo }`, `set_scene_object { props: { style,
 material: { type: "cel", … } } }`, `use_template { style }`, `film_shot { style }`, `film_sequence { style }`.
+
+## Shot clips, framing guides, light polish and characters (P105–P109)
+
+Every field below is optional; a scene without them renders exactly as before.
+
+**Shot clips on the timeline (P105).** A scene with `shots` can be split into one timeline clip per shot. Each clip
+plays its shot's stretch of the same scene version (its in point is the shot's `at`), so the timeline plays the same
+frames as before the split, and each clip can be trimmed, moved, given transitions or cut away from like any clip.
+Before the first shot the default camera is a piece of its own. The pieces carry a `sceneShot { group, index, camera,
+name? }` tag on the timeline (not in the scene document). Saving the scene from any piece reaches all of them: a new
+version moves the whole group (other clips of the same scene keep theirs, as before), *replace* updates the version they
+all show, and a save that moves, adds or removes a shot cuts the group again in place (same stretch of the timeline;
+pieces keep their ids by shot). A group that was moved or trimmed apart keeps its clips and says so. Split from the
+clip's context menu (**Split into shots**), the scene editor's *Film* page (**Shot clips on the timeline**) or
+`split_scene_shots { clipId }`.
+
+**Framing guides and the viewfinder (P106).** `editor` holds how the scene editor shows the scene, never how it renders:
+
+```json
+{ "editor": { "guides": ["thirds", "title-safe"], "viewfinder": true } }
+```
+
+| Field | Meaning |
+|---|---|
+| `editor.guides` | Drawn over the editor's Shot (camera) view, the Arrange view's viewfinder and, when asked, `review_scene` sheets: `thirds` (rule of thirds), `action-safe` (93 % of the frame), `title-safe` (90 %, dashed), `center` (a small cross). Safe areas follow SMPTE ST 2046-1 |
+| `editor.viewfinder` | The Arrange view shows a small picture through a camera in a corner: the camera selected, else the camera seen at the playhead. Default on; `false` hides it |
+
+Guides never reach a clip frame, the preview or an export: the render reads only the scene, and changing `editor` never
+rebuilds the page. Unknown guides and fields are warnings; wrong types are errors. Every camera in `world.cameras` has
+a body (blue, with its view cone) in the Arrange view; click one to select it and look through it in the viewfinder.
+Editor: the toolbar's **Guides** menu (each guide, and **Viewfinder**). Agent: `set_scene_world { guides, viewfinder }`
+(guides: a list, words like "thirds and title safe", `true` / "all", or "none"); `review_scene { guides }` draws them on
+the sheet (`true` = the scene's guides, else thirds and title safe; `false` = none; default the scene's).
+
+**God rays with the sun off screen (P107).** With `world.post.godRays`, the shafts no longer stop when the sun leaves the
+frame: the pass reads the scene's depth, adds the sky's glow around the true sun direction beyond the edge, and lets it
+fade with the angle as the camera turns away. With the sun in view the rays are as before.
+
+**Lamp halos behind walls (P108).** A `light.halo` no longer shows through a wall or an object in front of the lamp, and is
+no longer cut hard where a wall touches it: it fades softly where the scene in front is nearer than the lamp (by the
+scene's depth). A halo in open air is as before.
+
+**VRM and humanoid GLB characters, checked in a browser (P109).** VRM 1.0, VRM 0.x (turned to face +z like 1.0) and
+humanoid GLBs with Mixamo bone names load, map every required bone and set expressions in a real browser. The tests use
+a small humanoid made in code (`src/v2/domain/__fixtures__/humanoidModel.ts`, CC0) instead of a downloaded file.
 
 ## Validation
 
