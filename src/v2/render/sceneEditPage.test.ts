@@ -71,3 +71,13 @@ describe("P81b Edit view page: camera and lights", () => {
     expect(sceneEditPageKey(undefined)).toBe("none");
   });
 });
+
+describe("P106 cameras and the viewfinder in the Arrange view", () => {
+  it("draws a body for every camera of world.cameras and a viewfinder with the guides; the clip page has neither", () => {
+    expect(SCENE_EDIT_JS).toContain("const camRigs = new Map();");
+    expect(SCENE_EDIT_JS).toContain("function drawViewfinder(");
+    expect(SCENE_EDIT_JS).toContain("opts.viewfinder");
+    expect(SCENE_RUNTIME_JS).not.toContain("drawViewfinder");
+    expect(SCENE_RUNTIME_JS).not.toContain("camRigs");
+  });
+});
