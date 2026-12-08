@@ -938,8 +938,8 @@ fade with the angle as the camera turns away. With the sun in view the rays are 
 no longer cut hard where a wall touches it: it fades softly where the scene in front is nearer than the lamp (by the
 scene's depth). A halo in open air is as before.
 
-**VRM and humanoid GLB characters, checked in a browser (P109).** VRM 1.0, VRM 0.x (turned to face +z like 1.0) and
-humanoid GLBs with Mixamo bone names load, map every required bone and set expressions in a real browser. The tests use
+**VRM and humanoid GLB characters (P109).** VRM 1.0, VRM 0.x (turned to face +z like 1.0) and humanoid GLBs with
+Mixamo bone names load through three-vrm (the page's loader), map every required bone and set expressions. The tests use
 a small humanoid made in code (`src/v2/domain/__fixtures__/humanoidModel.ts`, CC0) instead of a downloaded file.
 
 ## Validation

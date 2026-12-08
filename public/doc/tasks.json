@@ -3555,7 +3555,7 @@
         },
         {
           "id": "P109-SCENE-VRM-BROWSER",
-          "title": "Scene gaps: VRM and humanoid GLB characters checked in a real browser with a small humanoid made in code (domain/__fixtures__/humanoidModel.ts, CC0, no download): VRM 1.0 (VRMC_vrm), VRM 0.x (turned like 1.0) and a Mixamo-named GLB; every required humanoid bone, blink / aa expressions, the auto rig. Test: render/humanoidModel.test.ts (three-vrm in Node); browser check with headless Chrome.",
+          "title": "Scene gaps: VRM and humanoid GLB characters checked in a real browser with a small humanoid made in code (domain/__fixtures__/humanoidModel.ts, CC0, no download): VRM 1.0 (VRMC_vrm), VRM 0.x (turned like 1.0) and a Mixamo-named GLB; every required humanoid bone, blink / aa expressions, the auto rig. Test: render/humanoidModel.test.ts (three-vrm in Node); still to do: the check in a real browser (headless Chrome), blocked on starting the dev server.",
           "status": "in_progress",
           "progress": 80
         }
