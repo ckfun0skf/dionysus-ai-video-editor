@@ -198,7 +198,9 @@ function reviewProject(p: Project, pl: Placement, asset: Project["assets"][strin
   const root = p.compositions[p.rootCompositionId];
   const main = root.tracks.find((t) => t.placements.some((x) => x.id === pl.id)) ?? ops.mainTrack(root) ?? root.tracks[0];
   const version: AssetVersion = { id: "scene-review", createdAt: "", media: sceneMediaRef(key), provenance: { source: "import", inputs: [] } };
-  const clip: Placement = { id: "scene-review", startTicks: 0, durationTicks: Math.max(1, secondsToTicks(maxSec)), sourceInTicks: 0, source: { kind: "assetVersion", assetId: asset.id, versionId: version.id }, clipType: "scene" };
+  // Pinned (versionId): the asset's selected version would otherwise win over source.versionId (versionOfPlacement),
+  // and the stills would show the stored scene — its own shots — instead of this review copy (P112).
+  const clip: Placement = { id: "scene-review", startTicks: 0, durationTicks: Math.max(1, secondsToTicks(maxSec)), sourceInTicks: 0, source: { kind: "assetVersion", assetId: asset.id, versionId: version.id }, versionId: version.id, clipType: "scene" };
   const tracks = root.tracks.map((t) => ({ ...t, hidden: false, muted: false, placements: t.id === main.id ? [clip] : [] }));
   return { ...p, assets: { ...p.assets, [asset.id]: { ...asset, versions: [...asset.versions, version] } }, compositions: { ...p.compositions, [root.id]: { ...root, tracks, subtitles: [] } } };
 }
