@@ -30,13 +30,85 @@ export function avcCandidates(w: number, h: number) {
   return big ? ["avc1.640033", "avc1.4d0033", "avc1.420033"] : ["avc1.640028", "avc1.4d0028", "avc1.42002a", "avc1.42001f"];
 }
 
-export async function pickAvc(w: number, h: number, fps: number): Promise<VideoEncoderConfig | undefined> {
-  if (typeof VideoEncoder === "undefined") return undefined;
-  for (const codec of avcCandidates(w, h)) {
+const SOFTWARE = "prefer-software" as const;
+
+/**
+ * H.264 encoder configs to try, best first: each profile on the browser's default encoder (usually the GPU's), then the
+ * same profile on its software encoder. `softwareOnly` leaves the default-encoder entries out.
+ */
+export function avcConfigs(w: number, h: number, fps: number, softwareOnly = false): VideoEncoderConfig[] {
+  return avcCandidates(w, h).flatMap((codec) => {
     const cfg: VideoEncoderConfig = { codec, width: w, height: h, framerate: fps, bitrate: Math.round(w * h * fps * 0.15), avc: { format: "avc" } };
-    if ((await VideoEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }))).supported) return cfg;
-  }
+    return softwareOnly ? [{ ...cfg, hardwareAcceleration: SOFTWARE }] : [cfg, { ...cfg, hardwareAcceleration: SOFTWARE }];
+  });
+}
+
+/** True for a config that asks for the software encoder. */
+export const isSoftwareConfig = (cfg: VideoEncoderConfig) => cfg.hardwareAcceleration === SOFTWARE;
+
+/** How `pickAvc` checks a config: `supported` asks the browser, `works` actually encodes a couple of frames with it. */
+export interface EncoderCheck { supported(cfg: VideoEncoderConfig): Promise<boolean>; works(cfg: VideoEncoderConfig): Promise<boolean> }
+
+/**
+ * The first H.264 config this browser both claims to support and really encodes with, or undefined. `isConfigSupported`
+ * alone is not enough: some Chrome builds report the GPU's H.264 encoder as supported, then fail every frame with
+ * "Encoding error. (Unexpected frame format.)" (canvas frames) or "Flushing error." (YUV frames), so each candidate is
+ * tried on a real frame before the export starts, and the software encoder is used when the GPU's fails.
+ */
+export async function pickAvc(w: number, h: number, fps: number, o: { softwareOnly?: boolean; check?: EncoderCheck } = {}): Promise<VideoEncoderConfig | undefined> {
+  if (!o.check && typeof VideoEncoder === "undefined") return undefined;
+  const check = o.check ?? browserEncoderCheck;
+  for (const cfg of avcConfigs(w, h, fps, o.softwareOnly)) if ((await check.supported(cfg)) && (await check.works(cfg))) return cfg;
   return undefined;
+}
+
+const TRIAL_TIMEOUT_MS = 5_000;
+const trials = new Map<string, Promise<boolean>>();
+/** Cache key of a trial encode: what the encoder is asked for, not the bitrate or frame rate. */
+export const trialKey = (cfg: VideoEncoderConfig) => `${cfg.codec} ${cfg.width}x${cfg.height} ${cfg.hardwareAcceleration ?? "no-preference"}`;
+
+const browserEncoderCheck: EncoderCheck = {
+  supported: async (cfg) => !!(await VideoEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }))).supported,
+  works: (cfg) => {
+    const k = trialKey(cfg);
+    if (!trials.has(k)) trials.set(k, trialEncode(cfg));
+    return trials.get(k)!;
+  },
+};
+
+/** Encode two frames drawn on a canvas (as the export makes them) and report whether any output came back without an error. */
+async function trialEncode(cfg: VideoEncoderConfig): Promise<boolean> {
+  const { width: w, height: h } = cfg;
+  const canvas = typeof document !== "undefined" ? Object.assign(document.createElement("canvas"), { width: w, height: h }) : new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  if (ctx) { ctx.fillStyle = "#336"; ctx.fillRect(0, 0, w, h); ctx.fillStyle = "#c93"; ctx.fillRect(w / 4, h / 4, w / 2, h / 2); }
+  let chunks = 0, failed = false;
+  let enc: VideoEncoder | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    enc = new VideoEncoder({ output: () => { chunks += 1; }, error: () => { failed = true; } });
+    enc.configure(cfg);
+    for (let i = 0; i < 2; i++) {
+      const f = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / (cfg.framerate || 30)) });
+      try { enc.encode(f, { keyFrame: i === 0 }); } finally { f.close(); }
+    }
+    const timeout = new Promise<"timeout">((r) => { timer = setTimeout(() => r("timeout"), TRIAL_TIMEOUT_MS); });
+    if ((await Promise.race([enc.flush().then(() => "ok" as const), timeout])) !== "ok") return false;
+    return !failed && chunks > 0;
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (enc && enc.state !== "closed") enc.close();
+  }
+}
+
+/** The video encoder itself failed (not the render, not a cancel): the export may be retried with another encoder. */
+export class VideoEncodeError extends Error {
+  constructor(readonly reason: unknown, readonly config: VideoEncoderConfig) {
+    super(`The H.264 encoder failed: ${reason instanceof Error ? reason.message : String(reason)}`);
+    this.name = "VideoEncodeError";
+  }
 }
 
 /** AAC-LC configs to try, best first, then Opus (MP4 allows both; Chromium builds without proprietary codecs lack AAC). */
@@ -133,21 +205,37 @@ export async function exportProject(project: Project, blobs: BlobStore, o: Expor
   const audio = await mixAudio(audioPlan(project), seconds, blobs, o.signal, audioOutputOf(project));
   abortIf(o.signal);
   await loadBundledFonts(); // P7-FONTS: every exported frame uses the bundled faces, as the preview does
-  const canvas = document.createElement("canvas");
-  canvas.width = width; canvas.height = height;
-  const player = new Player(project, blobs, still);
-  player.canvas = canvas;
-  player.offline = true;
-  player.exportVideo = new ExportVideoFrames((k) => blobs.get(k));
-  const check = () => stopOnBlankVideo(project, player);
-  try {
-    const avc = o.forceWebm ? undefined : await pickAvc(width, height, fps);
-    const r = avc
-      ? await toMp4(player, canvas, avc, audio, frameTimes(exportEndTicks(project), fps), fps, o, check)
-      : await toWebm(player, canvas, audio, frameTimes(exportEndTicks(project), fps), fps, o, check);
-    const warnings = frameWarnings(project, player.frameIssues, player.videoStats);
-    return warnings.length ? { ...r, warnings } : r;
-  } finally { player.dispose(); }
+  const times = frameTimes(exportEndTicks(project), fps);
+  const fallbacks: string[] = [];
+  let avc = o.forceWebm ? undefined : await pickAvc(width, height, fps);
+  for (;;) {
+    // A fresh canvas and player per attempt, so a retry's warnings count each frame once.
+    const canvas = document.createElement("canvas");
+    canvas.width = width; canvas.height = height;
+    const player = new Player(project, blobs, still);
+    player.canvas = canvas;
+    player.offline = true;
+    player.exportVideo = new ExportVideoFrames((k) => blobs.get(k));
+    const check = () => stopOnBlankVideo(project, player);
+    try {
+      const r = avc ? await toMp4(player, canvas, avc, audio, times, fps, o, check) : await toWebm(player, canvas, audio, times, fps, o, check);
+      const warnings = [...fallbacks, ...frameWarnings(project, player.frameIssues, player.videoStats)];
+      return warnings.length ? { ...r, warnings } : r;
+    } catch (e) {
+      if (!(e instanceof VideoEncodeError)) throw e;
+      // The encoder passed its trial but broke during the export: the GPU's → the software encoder; software → WebM.
+      const next = isSoftwareConfig(e.config) ? undefined : await pickAvc(width, height, fps, { softwareOnly: true });
+      fallbacks.push(encoderFallbackWarning(e, next));
+      avc = next;
+    } finally { player.dispose(); }
+  }
+}
+
+/** The warning shown when the export had to be rendered again because the H.264 encoder failed partway. */
+export function encoderFallbackWarning(e: Pick<VideoEncodeError, "reason" | "config">, next: VideoEncoderConfig | undefined): string {
+  const which = isSoftwareConfig(e.config) ? "The software H.264 encoder" : "The graphics card's H.264 encoder";
+  const why = e.reason instanceof Error ? e.reason.message : String(e.reason);
+  return `${which} failed during the export (${why.replace(/\.$/, "")}), so the video was rendered again ${next ? "with the software H.264 encoder" : "as WebM in real time"}.`;
 }
 
 async function toMp4(player: Player, canvas: HTMLCanvasElement, cfg: VideoEncoderConfig, audio: AudioBuffer | undefined, times: number[], fps: number, o: ExportOptions, check: () => void): Promise<ExportResult> {
@@ -155,28 +243,29 @@ async function toMp4(player: Player, canvas: HTMLCanvasElement, cfg: VideoEncode
   const aCfg = audio ? await pickAudio() : undefined;
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({ target, fastStart: "in-memory", video: { codec: "avc", width: cfg.width, height: cfg.height, frameRate: fps }, ...(aCfg ? { audio: { codec: aCfg.codec === "opus" ? ("opus" as const) : ("aac" as const), numberOfChannels: 2, sampleRate: RATE } } : {}) });
-  let failure: unknown;
-  const venc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (e) => { failure = e; } });
-  venc.configure(cfg);
+  let failure: unknown, videoFailure: unknown;
+  // Every failure of the video encoder itself becomes a VideoEncodeError, so exportProject can retry with another encoder.
+  const encodeFailed = (e: unknown) => new VideoEncodeError(videoFailure ?? e, cfg);
+  const venc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (e) => { videoFailure = e; } });
   try {
+  try { venc.configure(cfg); } catch (e) { throw encodeFailed(e); }
   for (let i = 0; i < times.length; i++) {
     abortIf(o.signal);
-    if (failure) throw failure;
+    if (videoFailure) throw encodeFailed(videoFailure);
     await player.renderAt(times[i]);
     check();
     const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
-    venc.encode(frame, { keyFrame: i % (fps * 2) === 0 });
-    frame.close();
-    while (venc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 1));
+    try { venc.encode(frame, { keyFrame: i % (fps * 2) === 0 }); } catch (e) { throw encodeFailed(e); } finally { frame.close(); }
+    while (venc.encodeQueueSize > 8 && !videoFailure) await new Promise((r) => setTimeout(r, 1));
     o.onProgress?.({ stage: "video", done: i + 1, total: times.length });
   }
-  } catch (e) {
-    // Free the hardware encoder on abort or a hard export error (e.g. a clip with no picture).
-    if (venc.state !== "closed") venc.close();
-    throw e;
-  }
   o.onProgress?.({ stage: "finalize", done: 0, total: 1 });
-  await venc.flush(); venc.close();
+  try { await venc.flush(); } catch (e) { throw encodeFailed(e); }
+  if (videoFailure) throw encodeFailed(videoFailure);
+  } finally {
+    // Free the hardware encoder when done, on abort, or on a hard export error (e.g. a clip with no picture).
+    if (venc.state !== "closed") venc.close();
+  }
   if (aCfg && audio) {
     const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: (e) => { failure = e; } });
     aenc.configure(aCfg);
