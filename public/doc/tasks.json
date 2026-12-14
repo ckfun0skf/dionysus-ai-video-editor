@@ -3530,7 +3530,7 @@
           "progress": 90
         },
         {
-          "id": "P105-MP4-EXPORT-ENCODER",
+          "id": "P111-MP4-EXPORT-ENCODER",
           "title": "MP4 export failed with \"Encoding error. (Unexpected frame format.)\" in Chrome 158 on Windows, for every project (blank, image, text and 3D scene clips alike): the browser reports its GPU H.264 encoder as supported (VideoEncoder.isConfigSupported), then rejects every frame whatever its pixel format (RGBA/BGRA canvas frames: Unexpected frame format; I420/NV12: Flushing error), while the software encoder (hardwareAcceleration: prefer-software) encodes them. pickAvc now tries each H.264 profile on the default encoder and then on the software one, and keeps a config only after a real two-frame trial encode (5 s timeout, cached per codec, size and encoder); probeExportFormat (the Export dialog's format line) uses the same check. An encoder that passes its trial but fails during the export throws VideoEncodeError: exportProject renders again with the software encoder, then as WebM in real time, and says so in the export warnings. Benchmark: the Phase 10 shot (14 s) exports as MP4 in 6-13 s in most runs (720p and 1080p, one busy-machine outlier at 20.7 s) instead of 15 s as real-time WebM (docs/v2/benchmark/phase10-timing.md). Tests: render/export/encoderPick.test.ts.",
           "status": "in_progress",
           "progress": 90

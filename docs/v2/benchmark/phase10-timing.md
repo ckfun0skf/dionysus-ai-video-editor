@@ -4,7 +4,7 @@ The benchmark shot (one `film_shot` call: village-street, hero and elder, "Hero 
 and waves", wide → slow orbit → medium close-up with a focus pull, dusk fading to night, 14 s), exported with the
 app's own `exportProject` (render/export/encode.ts) in Chrome on the development machine (Windows 11), the timeline
 holding only that clip: 420 frames at 30 fps, WebM (the automation tab's VideoEncoder refused MP4 frames with
-"Unexpected frame format" for the unstyled scene too, so WebM was used for every run; fixed in #375, MP4 timings
+"Unexpected frame format" for the unstyled scene too, so WebM was used for every run; fixed in #377, MP4 timings
 below).
 
 **Budget:** exporting the benchmark must take at most **2× its length (28 s)** in every style preset, and a preset may
@@ -24,7 +24,7 @@ All presets: 15.1–16.2 s = **1.08–1.16× real time**, within the 28 s budget
 read back and encoded at a time), so the extra passes (god rays: 56 taps, brush strokes: up to 121 taps, tilt-shift:
 24 taps, paper, the shoreline's half-size depth pre-pass) do not show at these sizes.
 
-## MP4 (after the encoder fix, #375)
+## MP4 (after the encoder fix, #377)
 
 "Unexpected frame format" was not about the frames: Chrome 158 on this machine reports its GPU H.264 encoder as
 supported, then fails every frame it is given, whatever the pixel format (canvas RGBA/BGRA: "Unexpected frame format";
