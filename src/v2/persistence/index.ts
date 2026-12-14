@@ -16,3 +16,4 @@ export {
   type PluginLibrary, type PluginLibraryEntry, type PluginLoadResult, type PluginPackage, type PluginReadOptions,
 } from "./plugins";
 export { importSamplerPack, type PackImportResult, type PackSourceFile } from "./samplerPackImport";
+export { importProjectModel, readSceneRefs, storeMovedModels, type ModelImportResult, type ModelThumbRenderer } from "./modelImport";

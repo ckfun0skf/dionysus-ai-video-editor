@@ -6,7 +6,7 @@ type BlobPut = { put(key: string, blob: Blob): Promise<void> };
 export async function sceneAsset(blobs: BlobPut, doc: SceneDoc, name = doc.name || "3D scene"): Promise<Asset> {
   const id = newId("ast"), versionId = newId("ver"), blobKey = `${id}/${versionId}`;
   await blobs.put(blobKey, new Blob([JSON.stringify(doc, null, 2)], { type: SCENE_MIME }));
-  return { id, kind: "scene", name, selectedVersionId: versionId, versions: [{ id: versionId, createdAt: new Date().toISOString(), media: sceneMedia(blobKey), provenance: { source: "import", inputs: [] } }] };
+  return { id, kind: "scene", name, selectedVersionId: versionId, versions: [{ id: versionId, createdAt: new Date().toISOString(), media: sceneMedia(blobKey, doc), provenance: { source: "import", inputs: [] } }] };
 }
 
 /** A scene version's media: the JSON blob at 1920×1080. No `durationTicks`: a scene's length is free (like a code clip's). */
@@ -17,7 +17,7 @@ export async function sceneVersion(blobs: BlobPut, asset: Asset, doc: SceneDoc):
   const id = newId("ver"), blobKey = `${asset.id}/${id}`;
   await blobs.put(blobKey, new Blob([JSON.stringify(doc, null, 2)], { type: SCENE_MIME }));
   rememberSceneDoc(blobKey, doc);
-  return { id, createdAt: new Date().toISOString(), media: sceneMedia(blobKey), provenance: { source: "import", inputs: [] } };
+  return { id, createdAt: new Date().toISOString(), media: sceneMedia(blobKey, doc), provenance: { source: "import", inputs: [] } };
 }
 
 /**
@@ -45,7 +45,7 @@ export async function storeSceneMedia(blobs: BlobPut, doc: SceneDoc, owner = new
   const blobKey = `${owner}/${versionId}`;
   await blobs.put(blobKey, new Blob([JSON.stringify(doc, null, 2)], { type: SCENE_MIME }));
   rememberSceneDoc(blobKey, doc);
-  return sceneMedia(blobKey);
+  return sceneMedia(blobKey, doc);
 }
 
 /**
