@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "project": "Dionysus",
-  "updatedAt": "2026-12-07",
+  "updatedAt": "2026-12-14",
   "sourceOfTruth": "public/doc/tasks.json on main (see docs/v2/MODULE_DESIGN.md §14)",
   "statusDefinitions": {
     "done": "Implementation exists and has evidence; release/browser validation may still be pending.",
@@ -3526,6 +3526,12 @@
         {
           "id": "P104-SCENE-EDITOR-UX",
           "title": "3D scene editor UX review (desktop 1440 and phone 375, docs/v2/ux/SCENE_EDITOR_UX_REVIEW.md with before/after screenshots): 3D scenes get their own 3D tab (asset browser and phone Add media; New 3D scene opens the editor at once) instead of living under Code; a guided Start page (choose a place, pick a style, film a shot, watch it; ticked as the scene shows them); the desktop panel shows one page at a time (Start, Place, Style, Film, Direct, World, Lights, Settings) instead of a 5,800 px column; phone tools in task order; Style cards and one-tap time of day; plain words on event blocks (Move, Turn, Fade …); the scene timeline shows cameras, people and what moves (+ N more); an Add menu by intent (people, nature, shapes, then files and code under Advanced); Shot / Arrange with a Move it in Arrange hint; the untouched demo is replaced without asking. Fixes: the playhead moves into the clip when the editor opens, the workspace preview canvas binds to the player when it mounts, the shot strip and text boxes are styled. Nothing removed (initialTab all keeps the single-column form). Tests: ui/sceneWorkspaceUx.test.tsx.",
+          "status": "in_progress",
+          "progress": 90
+        },
+        {
+          "id": "P105-MP4-EXPORT-ENCODER",
+          "title": "MP4 export failed with \"Encoding error. (Unexpected frame format.)\" in Chrome 158 on Windows, for every project (blank, image, text and 3D scene clips alike): the browser reports its GPU H.264 encoder as supported (VideoEncoder.isConfigSupported), then rejects every frame whatever its pixel format (RGBA/BGRA canvas frames: Unexpected frame format; I420/NV12: Flushing error), while the software encoder (hardwareAcceleration: prefer-software) encodes them. pickAvc now tries each H.264 profile on the default encoder and then on the software one, and keeps a config only after a real two-frame trial encode (5 s timeout, cached per codec, size and encoder); probeExportFormat (the Export dialog's format line) uses the same check. An encoder that passes its trial but fails during the export throws VideoEncodeError: exportProject renders again with the software encoder, then as WebM in real time, and says so in the export warnings. Benchmark: the Phase 10 shot exports as MP4 in 9-10 s (720p and 1080p) instead of 15-16 s as real-time WebM (docs/v2/benchmark/phase10-timing.md). Tests: render/export/encoderPick.test.ts.",
           "status": "in_progress",
           "progress": 90
         }

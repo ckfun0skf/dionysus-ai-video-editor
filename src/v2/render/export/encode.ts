@@ -67,6 +67,9 @@ const trials = new Map<string, Promise<boolean>>();
 /** Cache key of a trial encode: what the encoder is asked for, not the bitrate or frame rate. */
 export const trialKey = (cfg: VideoEncoderConfig) => `${cfg.codec} ${cfg.width}x${cfg.height} ${cfg.hardwareAcceleration ?? "no-preference"}`;
 
+/** Mark a config as not working (it failed during an export), so `pickAvc` passes over it from now on. */
+export const forgetEncoder = (cfg: VideoEncoderConfig) => { trials.set(trialKey(cfg), Promise.resolve(false)); };
+
 const browserEncoderCheck: EncoderCheck = {
   supported: async (cfg) => !!(await VideoEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }))).supported,
   works: (cfg) => {
@@ -103,10 +106,13 @@ async function trialEncode(cfg: VideoEncoderConfig): Promise<boolean> {
   }
 }
 
+/** An error's message (WebCodecs reports DOMExceptions, which are not Errors everywhere), else the value as text. */
+const messageOf = (e: unknown) => (typeof (e as { message?: unknown })?.message === "string" ? (e as { message: string }).message : String(e));
+
 /** The video encoder itself failed (not the render, not a cancel): the export may be retried with another encoder. */
 export class VideoEncodeError extends Error {
   constructor(readonly reason: unknown, readonly config: VideoEncoderConfig) {
-    super(`The H.264 encoder failed: ${reason instanceof Error ? reason.message : String(reason)}`);
+    super(`The H.264 encoder failed: ${messageOf(reason)}`);
     this.name = "VideoEncodeError";
   }
 }
@@ -224,6 +230,8 @@ export async function exportProject(project: Project, blobs: BlobStore, o: Expor
     } catch (e) {
       if (!(e instanceof VideoEncodeError)) throw e;
       // The encoder passed its trial but broke during the export: the GPU's → the software encoder; software → WebM.
+      // Later exports in this tab skip it too.
+      forgetEncoder(e.config);
       const next = isSoftwareConfig(e.config) ? undefined : await pickAvc(width, height, fps, { softwareOnly: true });
       fallbacks.push(encoderFallbackWarning(e, next));
       avc = next;
@@ -234,7 +242,7 @@ export async function exportProject(project: Project, blobs: BlobStore, o: Expor
 /** The warning shown when the export had to be rendered again because the H.264 encoder failed partway. */
 export function encoderFallbackWarning(e: Pick<VideoEncodeError, "reason" | "config">, next: VideoEncoderConfig | undefined): string {
   const which = isSoftwareConfig(e.config) ? "The software H.264 encoder" : "The graphics card's H.264 encoder";
-  const why = e.reason instanceof Error ? e.reason.message : String(e.reason);
+  const why = messageOf(e.reason);
   return `${which} failed during the export (${why.replace(/\.$/, "")}), so the video was rendered again ${next ? "with the software H.264 encoder" : "as WebM in real time"}.`;
 }
 
