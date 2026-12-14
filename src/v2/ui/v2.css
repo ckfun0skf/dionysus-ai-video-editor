@@ -2204,4 +2204,6 @@ select.v2-tp-field { -webkit-appearance: none; appearance: none; padding-right: 
 .v2-model-details-head small { overflow-wrap: anywhere; }
 .v2-model-big { width: 72px; height: 72px; border-radius: 8px; object-fit: contain; background: var(--surface-2, #2a2a2e); }
 .v2-model-details .v2-btn { min-height: 44px; }
+.v2-model-details-head .v2-icon-btn { width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+.v2-model-details-head .v2-icon-btn:hover { background: rgba(255,255,255,.08); }
 .v2-model-confirm { border: 1px solid #d9363666; border-radius: 8px; padding: 8px; background: #d936361a; }
