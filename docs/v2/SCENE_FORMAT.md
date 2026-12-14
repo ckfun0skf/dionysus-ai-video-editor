@@ -935,12 +935,25 @@ frame: the pass reads the scene's depth, adds the sky's glow around the true sun
 fade with the angle as the camera turns away. With the sun in view the rays are as before.
 
 **Lamp halos behind walls (P108).** A `light.halo` no longer shows through a wall or an object in front of the lamp, and is
-no longer cut hard where a wall touches it: it fades softly where the scene in front is nearer than the lamp (by the
-scene's depth). A halo in open air is as before.
+no longer cut hard where a wall touches it. The halo reads the scene's depth: each pixel of the glow fades softly where
+the scene in front is nearer than the lamp, and the whole glow fades as a ring of points around the lamp (a quarter of
+the halo's size out, so a lantern's own glass or a lamp's shade does not count) is hidden. A halo in open air is as before.
 
 **VRM and humanoid GLB characters (P109).** VRM 1.0, VRM 0.x (turned to face +z like 1.0) and humanoid GLBs with
-Mixamo bone names load through three-vrm (the page's loader), map every required bone and set expressions. The tests use
-a small humanoid made in code (`src/v2/domain/__fixtures__/humanoidModel.ts`, CC0) instead of a downloaded file.
+Mixamo bone names load through three-vrm (the page's loader), map every required bone, act and set expressions, checked
+in a real browser (headless Chrome) with a small humanoid made in code (`src/v2/domain/__fixtures__/humanoidModel.ts`,
+CC0) instead of a downloaded file. That check found VRM 0.x characters (most VRoid Studio exports before 1.0) acting
+mirrored, arms up where they should come down: a VRM 0.x rig's normalized bones keep its own axes, so the page now flips
+the pose's x and z for it (VRM 1.0, humanoid GLBs and the mannequin are unchanged).
+
+Before / after (headless Chrome, `review_scene` sheets): god rays as the camera turns away from a low sun behind a fence
+([before](benchmark/gaps-p107-rays-before.jpg), [after](benchmark/gaps-p107-rays-after.jpg): the shafts come in from the
+edge at 5–6 s and fade out instead of stopping); a lamp behind a wall seen at an angle
+([before](benchmark/gaps-p108-halo-before.jpg), [after](benchmark/gaps-p108-halo-after.jpg): no hard-edged glow on the
+wall) and lantern halos in a template, unchanged ([after](benchmark/gaps-p108-template-after.jpg)); VRM 1.0, VRM 0.x,
+GLB and the mannequin waving ([before](benchmark/gaps-p109-vrm-before.jpg), [after](benchmark/gaps-p109-vrm-after.jpg)).
+The editor: [shot clips on the timeline](benchmark/gaps-p105-shot-clips.jpg), [guides in the Shot view](benchmark/gaps-p106-guides.jpg),
+[camera bodies and the viewfinder in the Arrange view](benchmark/gaps-p106-viewfinder.jpg).
 
 ## Validation
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { validateScene, type SceneDoc, type SceneIssue } from "./scene";
 import { scenePageKey } from "../render/scenePage";
 import { applySceneTool } from "./sceneAgent";
+import { sceneDiff } from "./sceneCompact";
 import { drawGuides, guideShapes, parseSceneGuides, sceneGuidesOf, sceneViewfinderOn, setSceneEditorPrefs, toggleSceneGuide, type GuidePen } from "./sceneGuides";
 
 const base: SceneDoc = { format: "dionysus.scene/1", objects: [{ id: "a", shape: "box" }] } as SceneDoc;
@@ -57,6 +58,7 @@ describe("P106 framing guides", () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.doc.editor).toEqual({ guides: ["thirds", "title-safe"], viewfinder: false });
+    expect(sceneDiff(base, r.doc).summary).toBe("+1 (editor)");
     const back = applySceneTool("set_scene_world", r.doc, { guides: "none", viewfinder: true });
     expect(back.ok && "editor" in back.doc).toBe(false);
     expect(applySceneTool("set_scene_world", base, { guides: ["grid"] })).toMatchObject({ ok: false });

@@ -230,7 +230,8 @@ export function sceneDiff(before: SceneDoc, after: SceneDoc): SceneDiff {
     if (same(wa[k], wb[k])) continue;
     (wa[k] === undefined ? out.added : wb[k] === undefined ? out.removed : out.changed).push(`world.${k}`);
   }
-  for (const k of ["name", "durationSec", "shots"] as const) if (!same(before[k], after[k])) (before[k] === undefined ? out.added : after[k] === undefined ? out.removed : out.changed).push(k);
+  // P106: "editor" (guides, viewfinder) changes only the editor, but the agent should hear that it did.
+  for (const k of ["name", "durationSec", "shots", "editor"] as const) if (!same(before[k], after[k])) (before[k] === undefined ? out.added : after[k] === undefined ? out.removed : out.changed).push(k);
   const rec = (d: SceneDoc, k: "files" | "assets" | "animations" | "library") => (isObj(d[k]) ? (d[k] as Record<string, unknown>) : {});
   const tagOf: Record<string, string> = { files: "file", assets: "asset", animations: "clip", library: "library" };
   for (const k of ["files", "assets", "animations"] as const) diffById(Object.entries(rec(before, k)), Object.entries(rec(after, k)), ([n]) => n, (n) => `${tagOf[k]}:${n}`, out);

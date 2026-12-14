@@ -3549,15 +3549,15 @@
         },
         {
           "id": "P108-SCENE-HALO-OCCLUSION",
-          "title": "Scene gaps: lamp halos no longer show through walls. Each halo sprite reads the scene depth and fades softly where the scene in front is nearer than the lamp (a smoothstep over the halo's size, so the lamp's own housing and a wall it touches don't cut it hard) instead of the hard depth test; a halo in open air is as before (render/sceneStylePage.ts). Test: render/scenePageLook.test.ts.",
+          "title": "Scene gaps: lamp halos no longer show through walls. Each halo sprite reads the scene depth instead of the hard depth test: a pixel of the glow fades softly where the scene in front is nearer than the lamp, and the whole glow fades as a ring of eight taps around the lamp (a quarter of the halo's size out, so a lantern's glass or a shade does not count) is hidden, which also hides the glow on the far side of a wall seen at an angle; a halo in open air and the templates' lantern halos are as before (render/sceneStylePage.ts). Test: render/scenePageLook.test.ts; before/after docs/v2/benchmark/gaps-p108-*.jpg.",
           "status": "done",
           "progress": 100
         },
         {
           "id": "P109-SCENE-VRM-BROWSER",
-          "title": "Scene gaps: VRM and humanoid GLB characters checked in a real browser with a small humanoid made in code (domain/__fixtures__/humanoidModel.ts, CC0, no download): VRM 1.0 (VRMC_vrm), VRM 0.x (turned like 1.0) and a Mixamo-named GLB; every required humanoid bone, blink / aa expressions, the auto rig. Test: render/humanoidModel.test.ts (three-vrm in Node); still to do: the check in a real browser (headless Chrome), blocked on starting the dev server.",
-          "status": "in_progress",
-          "progress": 80
+          "title": "Scene gaps: VRM and humanoid GLB characters checked in a real browser (headless Chrome over CDP) with a small humanoid made in code (domain/__fixtures__/humanoidModel.ts, CC0, no download): VRM 1.0 (VRMC_vrm), VRM 0.x (turned like 1.0) and a Mixamo-named GLB load, act (wave, look at camera, expressions, speak) and show no console errors. Fixed: VRM 0.x characters acted mirrored (arms up instead of down) because their normalized bones keep the model's own axes; the page now flips the pose's x and z for them (hips offset and eyes too). Tests: render/humanoidModel.test.ts (three-vrm in Node), render/scenePageLook.test.ts; before/after docs/v2/benchmark/gaps-p109-*.jpg.",
+          "status": "done",
+          "progress": 100
         }
       ]
     }

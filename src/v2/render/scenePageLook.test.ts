@@ -78,11 +78,19 @@ describe("Scene Phase 10 (#365): styled scene pages", () => {
     // The depth pre-pass runs for halos and rays too, not only water shores.
     expect(js).toContain("if (shoreWaters.length || halos.length || (post && post.rays)) renderShoreDepth(rw, rh);");
     // Halos: a soft fade where the scene in front is nearer than the lamp, instead of a hard depth test.
-    expect(js).toContain("smoothstep(uLightZ - uSoft * 3.0, uLightZ - uSoft, sz)");
+    expect(js).toContain("smoothstep(uLightZ - uSoft, uLightZ + uSoft * 0.5, z)");
+    // ... and the whole glow goes when the lamp itself is hidden (a wall seen at an angle).
+    expect(js).toContain("gl_FragColor.rgb *= here * lamp;");
     expect(js).toContain('customProgramCacheKey = () => "dionysus-halo"');
     // Rays: the sky's glow around the true sun, only once the sun has left the frame (in view: as before).
     expect(js).toContain("float g = glow * sky * exp(-dot(dd, dd) * 5.0);");
     expect(js).toContain("0.8 * Math.min(1, off * 4)");
     expect(() => compiles(scenePage(BENCHMARK_SHOT))).not.toThrow();
+  });
+  it("P109: a VRM 0.x rig's normalized pose flips x and z (it faces -z; VRM 1.0 and the mannequin are as before)", () => {
+    const js = moduleOf(scenePage(BENCHMARK_SHOT));
+    expect(js).toContain('vrm0: !!(vrm.meta && vrm.meta.metaVersion === "0")');
+    expect(js).toContain("if (c.vrm0) { node.quaternion.x = -node.quaternion.x; node.quaternion.z = -node.quaternion.z; }");
+    expect(js).toContain("if (c.vrm0) hips.position.add(vTmp.set(-pose.hips.x, pose.hips.y, -pose.hips.z).multiplyScalar(c.hipsScale));");
   });
 });

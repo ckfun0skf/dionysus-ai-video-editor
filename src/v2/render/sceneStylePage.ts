@@ -98,17 +98,35 @@ lights.forEach((l, i) => {
   if (!l || l.type !== "point" || !l.halo) return;
   const h = isObj(l.halo) ? l.halo : {};
   const size = typeof h.size === "number" ? h.size : 1.2, strength = typeof h.strength === "number" ? h.strength : 0.8;
-  // P108: occlusion from the scene depth (when the frame has one): uLightZ is the lamp's distance along the view.
-  const u = { uDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uNear: { value: 0.1 }, uFar: { value: 100 }, uHasDepth: { value: 0 }, uLightZ: { value: 1 }, uSoft: { value: size * 0.25 } };
+  // P108: occlusion from the scene depth (when the frame has one): uLightZ is the lamp's distance along the view,
+  // uLightUv where the lamp is on screen and uTap how far around it to look (a wall hiding the lamp hides its glow).
+  const u = { uDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uNear: { value: 0.1 }, uFar: { value: 100 }, uHasDepth: { value: 0 }, uLightZ: { value: 1 }, uSoft: { value: size * 0.25 },
+    uLightUv: { value: new THREE.Vector2(0.5, 0.5) }, uTap: { value: new THREE.Vector2(0.01, 0.01) } };
   const sprite = (s) => {
     const m = new THREE.SpriteMaterial({ map: haloTex, color: 0x000000, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true });
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u);
-      sh.fragmentShader = "#include <packing>\nuniform sampler2D uDepth; uniform vec2 uRes; uniform float uNear, uFar, uHasDepth, uLightZ, uSoft;\n" + sh.fragmentShader.replace("#include <fog_fragment>", [
+      sh.fragmentShader = [
+        "#include <packing>",
+        "uniform sampler2D uDepth; uniform vec2 uRes, uLightUv, uTap; uniform float uNear, uFar, uHasDepth, uLightZ, uSoft;",
+        // 1 where what is drawn at uv is behind the lamp, 0 where it is clearly in front (a soft band around the
+        // lamp's depth instead of the sprite's hard depth test); off screen: seen.
+        "float haloSeen(vec2 uv) {",
+        "  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 1.0;",
+        "  float z = -perspectiveDepthToViewZ(texture2D(uDepth, uv).x, uNear, uFar);",
+        "  return smoothstep(uLightZ - uSoft, uLightZ + uSoft * 0.5, z);",
+        "}",
+        "",
+      ].join("\n") + sh.fragmentShader.replace("#include <fog_fragment>", [
         "#include <fog_fragment>",
         "  if (uHasDepth > 0.5) {",
-        "    float sz = -perspectiveDepthToViewZ(texture2D(uDepth, gl_FragCoord.xy / uRes).x, uNear, uFar);",
-        "    gl_FragColor.rgb *= smoothstep(uLightZ - uSoft * 3.0, uLightZ - uSoft, sz);",
+        // The scene in front of this pixel of the glow, and whether the lamp is seen: eight taps on a ring around it
+        // (outside a lantern's own glass or a lamp's shade, so those don't hide it; a wall in front does).
+        "    float here = haloSeen(gl_FragCoord.xy / uRes);",
+        "    float lamp = 0.0;",
+        "    for (int k = 0; k < 8; k++) { float a = float(k) * 0.7853982; lamp += haloSeen(uLightUv + uTap * vec2(cos(a), sin(a))); }",
+        "    lamp /= 8.0;",
+        "    gl_FragColor.rgb *= here * lamp;",
         "  }",
       ].join("\n"));
     };
@@ -193,7 +211,7 @@ function scatterLod(x, im, dist) {
 // ---- water shoreline: the scene's depth without water, particles, halos and outlines (half size)
 // (P107 / P108: also read by the god rays (sky = nothing drawn) and the lamp halos (what is in front of the lamp).)
 let shoreRT = null, depthFresh = false;
-const haloView = new THREE.Vector3();
+const haloView = new THREE.Vector3(), haloNdc = new THREE.Vector3();
 const shoreWaters = [];
 const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false });
 function renderShoreDepth(rw, rh) {
@@ -217,6 +235,11 @@ function renderShoreDepth(rw, rh) {
     const u = h.u;
     haloView.copy(h.L.position).applyMatrix4(camera.matrixWorldInverse);
     u.uDepth.value = shoreRT.depthTexture; u.uRes.value.set(rw, rh); u.uNear.value = camera.near; u.uFar.value = camera.far; u.uHasDepth.value = 1; u.uLightZ.value = -haloView.z;
+    haloNdc.copy(h.L.position).project(camera);
+    u.uLightUv.value.set(haloNdc.x * 0.5 + 0.5, haloNdc.y * 0.5 + 0.5);
+    // The ring of taps: a quarter of the halo's size from the lamp, in screen fractions (at most 8 % of the frame).
+    const ty = Math.min(0.08, u.uSoft.value / Math.max(1e-3, -haloView.z * Math.tan(camera.fov * Math.PI / 360) * 2));
+    u.uTap.value.set(ty / Math.max(1e-3, camera.aspect), ty);
     h.inner.material.depthTest = h.outer.material.depthTest = false;
   }
   depthFresh = true;
