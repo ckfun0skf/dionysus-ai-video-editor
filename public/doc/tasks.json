@@ -3531,7 +3531,7 @@
         },
         {
           "id": "P112-SCENE-REVIEW-CAMERA",
-          "title": "Fix: review_scene { camera } and check_scene { camera } now render through the asked camera. The temporary review clip only named its version in source.versionId, and versionOfPlacement prefers the asset's selected version, so the stills showed the stored scene with its own shots while the sheet was labelled with the asked camera. The review clip is now pinned (versionId) to the review copy, which cuts to that camera from 0 s; this fixes the contact sheet and check_scene's light measurement. An unknown camera id is refused with the valid ids. Tests: clipTypes/scene/sceneStageTools.test.ts.",
+          "title": "Fix: review_scene { camera } and check_scene { camera } now render through the asked camera. The temporary review clip only named its version in source.versionId, and versionOfPlacement prefers the asset's selected version, so the stills showed the stored scene with its own shots while the sheet was labelled with the asked camera. The review clip is now pinned (versionId) to the review copy, which cuts to that camera from 0 s; this fixes the contact sheet and check_scene's light measurement. An unknown camera id is refused with the valid ids. Browser check (headless Chrome, SwiftShader, WebMCP): docs/v2/benchmark/review-camera-before.jpg / -after.jpg. Tests: clipTypes/scene/sceneStageTools.test.ts.",
           "status": "in_progress",
           "progress": 90
         }
