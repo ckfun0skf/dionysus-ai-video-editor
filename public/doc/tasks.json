@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "project": "Dionysus",
-  "updatedAt": "2026-12-07",
+  "updatedAt": "2026-12-14",
   "sourceOfTruth": "public/doc/tasks.json on main (see docs/v2/MODULE_DESIGN.md §14)",
   "statusDefinitions": {
     "done": "Implementation exists and has evidence; release/browser validation may still be pending.",
@@ -3558,6 +3558,12 @@
           "title": "Scene gaps: VRM and humanoid GLB characters checked in a real browser (headless Chrome over CDP) with a small humanoid made in code (domain/__fixtures__/humanoidModel.ts, CC0, no download): VRM 1.0 (VRMC_vrm), VRM 0.x (turned like 1.0) and a Mixamo-named GLB load, act (wave, look at camera, expressions, speak) and show no console errors. Fixed: VRM 0.x characters acted mirrored (arms up instead of down) because their normalized bones keep the model's own axes; the page now flips the pose's x and z for them (hips offset and eyes too). Tests: render/humanoidModel.test.ts (three-vrm in Node), render/scenePageLook.test.ts; before/after docs/v2/benchmark/gaps-p109-*.jpg.",
           "status": "done",
           "progress": 100
+        },
+        {
+          "id": "P111-MP4-EXPORT-ENCODER",
+          "title": "MP4 export failed with \"Encoding error. (Unexpected frame format.)\" in Chrome 158 on Windows, for every project (blank, image, text and 3D scene clips alike): the browser reports its GPU H.264 encoder as supported (VideoEncoder.isConfigSupported), then rejects every frame whatever its pixel format (RGBA/BGRA canvas frames: Unexpected frame format; I420/NV12: Flushing error), while the software encoder (hardwareAcceleration: prefer-software) encodes them. pickAvc now tries each H.264 profile on the default encoder and then on the software one, and keeps a config only after a real two-frame trial encode (5 s timeout, cached per codec, size and encoder); probeExportFormat (the Export dialog's format line) uses the same check. An encoder that passes its trial but fails during the export throws VideoEncodeError: exportProject renders again with the software encoder, then as WebM in real time, and says so in the export warnings. Benchmark: the Phase 10 shot (14 s) exports as MP4 in 6-13 s in most runs (720p and 1080p, one busy-machine outlier at 20.7 s) instead of 15 s as real-time WebM (docs/v2/benchmark/phase10-timing.md). Tests: render/export/encoderPick.test.ts.",
+          "status": "in_progress",
+          "progress": 90
         }
       ]
     }
