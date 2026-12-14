@@ -11,6 +11,7 @@
  */
 import type { MediaKind, Placement, Project, TrackKind } from "../domain/model";
 import type { StoryAssetType } from "../domain/storyJson";
+import type { SceneGuide } from "../domain/sceneGuides";
 
 /** What a clip type can do. These replace the scattered predicates; the parity test pins each one to today's code. */
 export interface ClipCaps {
@@ -84,7 +85,7 @@ export interface ClipAgentApi {
    * (#363): `image: false` measures the brightness only (tiny frames, no sheet: the text-first review); luma has the
    * contrast (luma standard deviation) too.
    */
-  stills?(project: Project, ticks: number[], opts: { sheetWidth: number; labels: string[]; marked?: boolean[]; extraBlobs?: Record<string, Blob>; image?: boolean }): Promise<{ image?: { data: string; mimeType: string }; luma: ({ mean: number; dark: number; bright: number; contrast?: number } | undefined)[] }>;
+  stills?(project: Project, ticks: number[], opts: { sheetWidth: number; labels: string[]; marked?: boolean[]; extraBlobs?: Record<string, Blob>; image?: boolean; /** P106: framing guides drawn over each frame of the sheet (not measured). */ guides?: SceneGuide[] }): Promise<{ image?: { data: string; mimeType: string }; luma: ({ mean: number; dark: number; bright: number; contrast?: number } | undefined)[] }>;
 }
 /** Scene Phase 4: `image` is returned to the agent with the text (a rendered contact sheet). */
 export interface ClipAgentResult { ok: boolean; changed: boolean; text: string; image?: { data: string; mimeType: string } }

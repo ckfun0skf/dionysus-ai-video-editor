@@ -3530,6 +3530,36 @@
           "progress": 90
         },
         {
+          "id": "P105-SCENE-SHOT-CLIPS",
+          "title": "Scene gaps: split a 3D scene clip into one timeline clip per shot (domain/sceneShotSplit.ts); dionysus.scene/1 unchanged (the pieces carry a sceneShot { group, index, camera, name? } tag on the Placement). Each piece plays its shot's time range of the same scene version (in point = the shot's at; before the first shot the default camera is a piece), so the timeline plays the same frames. Saving the scene from any piece reaches the whole group: mode new moves the group to the new version (other clips of the asset stay pinned), replace updates the version they all show, and a save that moves, adds or removes a shot re-cuts the group in place in the same undo step (pieces keep their ids by shot; a group moved or trimmed apart is kept and says so). Editor: Split into shots in the clip's context menu and Film \u203a Shot clips on the timeline; the clip name shows its shot. Agent: split_scene_shots { clipId }; edit tools report shotClips. Docs SCENE_FORMAT.md (P105\u2013P109), WEB_MCP.md, guide rule, golden. Tests: domain/sceneShotSplit.test.ts, ui/agent/sceneShotClips.test.ts, ui/sceneGapsUi.test.tsx.",
+          "status": "done",
+          "progress": 100
+        },
+        {
+          "id": "P106-SCENE-FRAMING-GUIDES",
+          "title": "Scene gaps: framing guides and camera viewfinders in the 3D scene editor (domain/sceneGuides.ts); new optional editor { guides: thirds | action-safe | title-safe | center, viewfinder } in dionysus.scene/1 that only the editor reads (the page key ignores it; never in frames, preview or export). Safe areas per SMPTE ST 2046-1 (93 % / 90 %). The Shot view draws the guides as an SVG over the picture (ui/SceneGuideOverlay.tsx); the Arrange view draws every world.cameras camera as a body with its view cone (click to select) and a viewfinder in a corner through the selected camera, else the one seen at the playhead, with the guides (render/sceneEditPage.ts). Toolbar Guides menu (desktop and phone). Agent: set_scene_world { guides, viewfinder }, review_scene { guides } draws them on the sheet. Tests: domain/sceneGuides.test.ts, render/sceneEditPage.test.ts, ui/sceneGapsUi.test.tsx.",
+          "status": "done",
+          "progress": 100
+        },
+        {
+          "id": "P107-SCENE-GODRAYS-OFFSCREEN",
+          "title": "Scene gaps: god rays keep going when the sun leaves the frame. The rays pass reads the scene depth pre-pass (the one water shores use; now also run for halos and rays) and adds the sky's glow around the true sun direction beyond the edge, fading with the angle as the camera turns away; the march is clamped to 1.2 frame widths. With the sun in view the rays are exactly as before (render/sceneStylePage.ts). Test: render/scenePageLook.test.ts.",
+          "status": "done",
+          "progress": 100
+        },
+        {
+          "id": "P108-SCENE-HALO-OCCLUSION",
+          "title": "Scene gaps: lamp halos no longer show through walls. Each halo sprite reads the scene depth instead of the hard depth test: a pixel of the glow fades softly where the scene in front is nearer than the lamp, and the whole glow fades as a ring of eight taps around the lamp (a quarter of the halo's size out, so a lantern's glass or a shade does not count) is hidden, which also hides the glow on the far side of a wall seen at an angle; a halo in open air and the templates' lantern halos are as before (render/sceneStylePage.ts). Test: render/scenePageLook.test.ts; before/after docs/v2/benchmark/gaps-p108-*.jpg.",
+          "status": "done",
+          "progress": 100
+        },
+        {
+          "id": "P109-SCENE-VRM-BROWSER",
+          "title": "Scene gaps: VRM and humanoid GLB characters checked in a real browser (headless Chrome over CDP) with a small humanoid made in code (domain/__fixtures__/humanoidModel.ts, CC0, no download): VRM 1.0 (VRMC_vrm), VRM 0.x (turned like 1.0) and a Mixamo-named GLB load, act (wave, look at camera, expressions, speak) and show no console errors. Fixed: VRM 0.x characters acted mirrored (arms up instead of down) because their normalized bones keep the model's own axes; the page now flips the pose's x and z for them (hips offset and eyes too). Tests: render/humanoidModel.test.ts (three-vrm in Node), render/scenePageLook.test.ts; before/after docs/v2/benchmark/gaps-p109-*.jpg.",
+          "status": "done",
+          "progress": 100
+        },
+        {
           "id": "P111-MP4-EXPORT-ENCODER",
           "title": "MP4 export failed with \"Encoding error. (Unexpected frame format.)\" in Chrome 158 on Windows, for every project (blank, image, text and 3D scene clips alike): the browser reports its GPU H.264 encoder as supported (VideoEncoder.isConfigSupported), then rejects every frame whatever its pixel format (RGBA/BGRA canvas frames: Unexpected frame format; I420/NV12: Flushing error), while the software encoder (hardwareAcceleration: prefer-software) encodes them. pickAvc now tries each H.264 profile on the default encoder and then on the software one, and keeps a config only after a real two-frame trial encode (5 s timeout, cached per codec, size and encoder); probeExportFormat (the Export dialog's format line) uses the same check. An encoder that passes its trial but fails during the export throws VideoEncodeError: exportProject renders again with the software encoder, then as WebM in real time, and says so in the export warnings. Benchmark: the Phase 10 shot (14 s) exports as MP4 in 6-13 s in most runs (720p and 1080p, one busy-machine outlier at 20.7 s) instead of 15 s as real-time WebM (docs/v2/benchmark/phase10-timing.md). Tests: render/export/encoderPick.test.ts.",
           "status": "in_progress",

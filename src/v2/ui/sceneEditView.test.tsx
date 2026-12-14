@@ -75,7 +75,8 @@ describe("P81a scene editor: Edit view", () => {
     expect(f.srcdoc).toContain("Content-Security-Policy");
     const s = t.lastState();
     expect(s.sel).toBeNull();
-    expect(s.opts).toEqual({ mode: "translate", axis: "free", snap: false, touch: false, aspect: 16 / 9 });
+    // P106: and the viewfinder (on by default): the camera seen at the playhead, no guides.
+    expect(s.opts).toEqual({ mode: "translate", axis: "free", snap: false, touch: false, aspect: 16 / 9, viewfinder: { label: "Seen at 0s: Camera", shapes: { lines: [], boxes: [] } } });
     expect(s.state.objects.map((o) => o.id)).toEqual(["floor", "ball", "cube", "sign"]);
     expect(t.info()).toMatch(/Click an object to select it/);
     // Back to the Camera view: the page goes away.
@@ -164,7 +165,7 @@ describe("P81a scene editor: Edit view", () => {
     expect(t.work().events!.at(-1)!.args).toEqual({ position: [0, 3, -1.5] });
     await t.click(t.button(/^Y axis only$/));
     await t.click(t.button(/^Snap$/));
-    expect(t.lastState().opts).toEqual({ mode: "translate", axis: "y", snap: true, touch: false, aspect: 16 / 9 });
+    expect(t.lastState().opts).toEqual({ mode: "translate", axis: "y", snap: true, touch: false, aspect: 16 / 9, viewfinder: expect.anything() });
     await t.key("e"); expect(t.lastState().opts.mode).toBe("rotate");
     await t.key("r"); expect(t.lastState().opts.mode).toBe("scale");
     await t.key("w"); expect(t.lastState().opts.mode).toBe("translate");

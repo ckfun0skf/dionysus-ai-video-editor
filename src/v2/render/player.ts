@@ -287,6 +287,12 @@ export class Player {
     return e.doc;
   }
 
+  /** P105: the scene stored under `blobKey` (read once, as the preview does); null when it can't be read. */
+  async readSceneDoc(blobKey: string): Promise<SceneDoc | null> {
+    if (this.sceneDoc(blobKey) === undefined) await this.sceneDocs.get(blobKey)!.ready;
+    return this.sceneDocs.get(blobKey)?.doc ?? null;
+  }
+
   /**
    * P76: the scene editor hands over a scene it just stored under `blobKey`, so the preview shows the edit at once
    * (no blob read; with the same page key the clip's page is kept and the frame is drawn again).
