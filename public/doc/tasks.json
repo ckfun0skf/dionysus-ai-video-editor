@@ -3528,6 +3528,12 @@
           "title": "3D scene editor UX review (desktop 1440 and phone 375, docs/v2/ux/SCENE_EDITOR_UX_REVIEW.md with before/after screenshots): 3D scenes get their own 3D tab (asset browser and phone Add media; New 3D scene opens the editor at once) instead of living under Code; a guided Start page (choose a place, pick a style, film a shot, watch it; ticked as the scene shows them); the desktop panel shows one page at a time (Start, Place, Style, Film, Direct, World, Lights, Settings) instead of a 5,800 px column; phone tools in task order; Style cards and one-tap time of day; plain words on event blocks (Move, Turn, Fade …); the scene timeline shows cameras, people and what moves (+ N more); an Add menu by intent (people, nature, shapes, then files and code under Advanced); Shot / Arrange with a Move it in Arrange hint; the untouched demo is replaced without asking. Fixes: the playhead moves into the clip when the editor opens, the workspace preview canvas binds to the player when it mounts, the shot strip and text boxes are styled. Nothing removed (initialTab all keeps the single-column form). Tests: ui/sceneWorkspaceUx.test.tsx.",
           "status": "in_progress",
           "progress": 90
+        },
+        {
+          "id": "P112-SCENE-REVIEW-CAMERA",
+          "title": "Fix: review_scene { camera } and check_scene { camera } now render through the asked camera. The temporary review clip only named its version in source.versionId, and versionOfPlacement prefers the asset's selected version, so the stills showed the stored scene with its own shots while the sheet was labelled with the asked camera. The review clip is now pinned (versionId) to the review copy, which cuts to that camera from 0 s; this fixes the contact sheet and check_scene's light measurement. An unknown camera id is refused with the valid ids. Tests: clipTypes/scene/sceneStageTools.test.ts.",
+          "status": "in_progress",
+          "progress": 90
         }
       ]
     }

@@ -6,7 +6,7 @@
  * regenerating keeps the user's edits).
  */
 import { beforeEach, describe, expect, it } from "vitest";
-import { board, createProject, parseScene, validateScene, type Project, type SceneDoc } from "../../domain";
+import { board, createProject, parseScene, stateAt, ticksToSeconds, validateScene, versionOfPlacement, type Project, type SceneDoc } from "../../domain";
 import { validateStoryboard } from "../../domain/storyJson";
 import { cmd, Engine } from "../../engine";
 import type { ClipAgentApi } from "../types";
@@ -121,6 +121,52 @@ describe("Scene Phase 4 tools", () => {
     const noRender = await run({ ...a, stills: undefined }, "review_scene", { clipId });
     expect(noRender.ok).toBe(false);
     expect(noRender.text).toContain("check_scene");
+  });
+
+  it("P112: review_scene and check_scene { camera } render every frame through that camera, not the stored shots", async () => {
+    const e = new Engine(createProject("t"));
+    // What the player would draw: the placement's version (as the renderer resolves it) read from the review blobs.
+    const drawn: { tool: string; cams: { position: number[]; target: number[] }[] }[] = [];
+    const a = api(e, { stills: async (project, ticks, o) => {
+      const clip = project.compositions[project.rootCompositionId].tracks.flatMap((t) => t.placements)[0];
+      const v = versionOfPlacement(project, clip)!;
+      const blob = o.extraBlobs?.[v.media.blobKey];
+      expect(blob, "the review clip shows the review copy, not the stored version").toBeDefined();
+      const doc = parseScene(await readBlob(blob!)).doc!;
+      drawn.push({ tool: o.image === false ? "check_scene" : "review_scene", cams: ticks.map((t) => stateAt(doc, ticksToSeconds(t)).camera) });
+      return { luma: ticks.map(() => ({ mean: 120, dark: 0, bright: 0 })) };
+    } });
+    const clipId = (await run(a, "create_scene_clip", { durationSec: 4 })).json.clip.id;
+    const built = await run(a, "apply_scene_edits", { clipId, edits: [
+      { tool: "set_scene_camera", camera: "camera", position: [0, 3, 12], lookAt: [0, 1, 0] },
+      { tool: "set_scene_camera", id: "faces", position: [-0.8, 1.6, 2.6], lookAt: [-0.8, 1.55, 0] },
+      { tool: "set_scene_camera", id: "top", position: [0, 9, 0.1], lookAt: [0, 0, 0] },
+      { tool: "set_scene_shots", shots: [{ at: 0, camera: "camera" }, { at: 0.5, camera: "top" }] },
+    ] });
+    expect(built.ok, built.text).toBe(true);
+    // The app's scene assets have a selected version; it used to win over the review copy (versionOfPlacement).
+    const p0 = e.getState().project, pl = p0.compositions[p0.rootCompositionId].tracks.flatMap((t) => t.placements).find((x) => x.id === clipId)!;
+    expect(p0.assets[pl.source.assetId].selectedVersionId).toBeTruthy();
+    const faces = { position: [-0.8, 1.6, 2.6], target: [-0.8, 1.55, 0] };
+    const r = await run(a, "review_scene", { clipId, camera: "faces", times: [0.1, 1] });
+    expect(r.ok, r.text).toBe(true);
+    expect(r.json.frames.map((f: { camera: string }) => f.camera)).toEqual(["faces", "faces"]);
+    const c = await run(a, "check_scene", { clipId, camera: "faces", times: [0.1, 1] });
+    expect(c.ok, c.text).toBe(true);
+    expect(drawn.map((d) => d.tool)).toEqual(["review_scene", "check_scene"]);
+    for (const d of drawn) for (const cam of d.cams) expect({ position: cam.position, target: cam.target }).toEqual(faces);
+    // Without camera the stored shots play: the default camera, then the cut to "top".
+    drawn.length = 0;
+    await run(a, "review_scene", { clipId, times: [0.1, 1] });
+    expect(drawn[0].cams.map((x) => x.position)).toEqual([[0, 3, 12], [0, 9, 0.1]]);
+    // An unknown camera is refused with the valid ids, before anything renders.
+    drawn.length = 0;
+    for (const tool of ["review_scene", "check_scene"]) {
+      const bad = await run(a, tool, { clipId, camera: "nope" });
+      expect(bad.ok).toBe(false);
+      expect(bad.text).toContain('No camera "nope". Cameras: camera, faces, top.');
+    }
+    expect(drawn).toEqual([]);
   });
 
   it("draft_scene_from_shot drafts a scene shot from its prompt and references; regenerating keeps the user's edits", async () => {
