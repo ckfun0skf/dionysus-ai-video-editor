@@ -51,6 +51,8 @@ export interface BrowserActions {
   onAudioFromVideo?: () => void;
   /** P86: the Plugins tab's body (tiles, Add plugin), from usePluginCenter. */
   pluginsTab?: React.ReactNode;
+  /** P110: the 3D tab's 3D models section (ui/ProjectModels.tsx). */
+  modelsTab?: React.ReactNode;
 }
 
 /**
@@ -136,6 +138,7 @@ export function AssetBrowser({ project, thumbs, busy, tab, onTab, ...a }: Browse
           <p className="v2-abnote">Make an animated 3D shot with characters, a place and a camera — no 3D skills needed. The scene editor opens with three steps: choose a place, pick a style, film a shot.</p>
           {of("scene").length > 0 ? assetGrid(of("scene"), { icon: "scene", title: "3D scenes", body: "", cta: "" }) : <p className="v2-abnote">No 3D scenes in this project yet.</p>}
           <p className="v2-abnote">Double-click a 3D scene on the timeline to open it in the scene editor.</p>
+          {a.modelsTab}
         </>}
         {tab === "audio" && <>
           <div className="v2-abhead"><strong>Music & sounds</strong></div>

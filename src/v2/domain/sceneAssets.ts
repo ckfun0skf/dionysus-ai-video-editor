@@ -20,6 +20,7 @@ import type { SceneAnimationEntry } from "./sceneCharacter";
 import type { SceneCameraDef } from "./sceneCamera";
 import type { SceneDoc, SceneEvent, SceneObject, Vec3 } from "./scene";
 import type { SceneWind } from "./sceneWorld";
+import type { ModelMeta } from "./sceneModels";
 import { BUILTIN_ASSET_PACKS, BUILTIN_SCENE_ASSETS, BUILTIN_THUMBS } from "./sceneAssetCatalog";
 
 export const SCENE_ASSET_KINDS = ["model", "character", "animation", "texture", "hdri", "location", "rig", "template"] as const;
@@ -78,13 +79,17 @@ export interface ProjectSceneAsset {
   source?: string;
   pack?: string;
   /** File kinds: the file, one blob in the project's store. */
-  file?: { blobKey: string; name: string; mime: string; bytes: number };
+  file?: { blobKey: string; name: string; mime: string; bytes: number; /** P110: content hash (the same file is stored once). */ hash?: string };
   size?: number;
   bounds?: number[];
   clip?: string; length?: number; loop?: "once" | "repeat" | "pingpong"; stride?: number;
   /** Building blocks (character, location, rig). */
   block?: SceneAssetBlock;
   createdAt?: string;
+  /** P110: what the model file holds (bounds, rig, clips), read once at import. */
+  model?: ModelMeta;
+  /** P110: a thumbnail (PNG blob) rendered once at import. */
+  thumbKey?: string;
 }
 export type SceneLibraryStore = Record<string, ProjectSceneAsset>;
 
@@ -100,6 +105,8 @@ export interface SceneAssetInfo {
   url?: string; blobKey?: string; mime?: string;
   block?: SceneAssetBlock;
   thumb?: number;
+  /** P110: project models: the thumbnail blob and what the file holds. */
+  thumbKey?: string; model?: ModelMeta; createdAt?: string;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -135,6 +142,7 @@ export function projectInfo(a: ProjectSceneAsset): SceneAssetInfo {
     bytes: a.file?.bytes ?? 0, ...(a.size ? { size: a.size } : {}), ...(a.bounds ? { bounds: a.bounds } : {}),
     ...(a.clip ? { clip: a.clip, length: a.length, loop: a.loop, ...(a.stride ? { stride: a.stride } : {}) } : {}),
     ...(a.file ? { blobKey: a.file.blobKey, mime: a.file.mime } : {}), ...(a.block ? { block: a.block } : {}),
+    ...(a.thumbKey ? { thumbKey: a.thumbKey } : {}), ...(a.model ? { model: a.model } : {}), ...(a.createdAt ? { createdAt: a.createdAt } : {}),
   };
 }
 
@@ -550,7 +558,7 @@ export function removeProjectSceneAsset<P extends { sceneLibrary?: SceneLibraryS
   return q as P;
 }
 /** Every blob the project library keeps (blob GC and project export follow them). */
-export const sceneLibraryBlobKeys = (p: { sceneLibrary?: SceneLibraryStore }): string[] => Object.values(p.sceneLibrary ?? {}).flatMap((a) => (a.file?.blobKey ? [a.file.blobKey] : []));
+export const sceneLibraryBlobKeys = (p: { sceneLibrary?: SceneLibraryStore }): string[] => Object.values(p.sceneLibrary ?? {}).flatMap((a) => [...(a.file?.blobKey ? [a.file.blobKey] : []), ...(a.thumbKey ? [a.thumbKey] : [])]);
 export const sceneLibraryEntries = (p: { sceneLibrary?: SceneLibraryStore }): ProjectSceneAsset[] => Object.values(p.sceneLibrary ?? {});
 
 /** Problems with a project library entry (import and agent input). */
