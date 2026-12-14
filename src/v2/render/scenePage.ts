@@ -233,9 +233,18 @@ function applyHeadLook(n, pose, look) {
 function applyPose(n, pose) {
   const c = n.char;
   if (c.kind === "mannequin" || c.kind === "vrm") {
-    for (const b of HB) { const node = c.bone(b); if (node) node.quaternion.copy(pose.q[b] || qTmp.identity()); }
+    for (const b of HB) {
+      const node = c.bone(b); if (!node) continue;
+      node.quaternion.copy(pose.q[b] || qTmp.identity());
+      // P109: a VRM 0.x rig's normalized bones keep its own axes (it faces -z, turned by rotateVRM0): x and z flip.
+      if (c.vrm0) { node.quaternion.x = -node.quaternion.x; node.quaternion.z = -node.quaternion.z; }
+    }
     const hips = c.bone("hips");
-    if (hips) hips.position.copy(c.hipsRest).addScaledVector(pose.hips, c.hipsScale);
+    if (hips) {
+      hips.position.copy(c.hipsRest);
+      if (c.vrm0) hips.position.add(vTmp.set(-pose.hips.x, pose.hips.y, -pose.hips.z).multiplyScalar(c.hipsScale));
+      else hips.position.addScaledVector(pose.hips, c.hipsScale);
+    }
     return;
   }
   // A GLB rig: each bone's world rotation = normalized world × its rest world rotation (relative to the model root).
@@ -433,7 +442,7 @@ function aimEyes(n, e) {
   const q = new THREE.Quaternion().setFromEuler(qE.set(-pitch * D, yaw * D, 0, "YXZ"));
   for (const b of ["leftEye", "rightEye"]) {
     const x = c.bone(b); if (!x) continue;
-    if (c.kind === "vrm") x.quaternion.copy(q);
+    if (c.kind === "vrm") { x.quaternion.copy(q); if (c.vrm0) { x.quaternion.x = -x.quaternion.x; x.quaternion.z = -x.quaternion.z; } }
     else { const r = wq(n.node); setWorldQ(x, r.clone().multiply(q).multiply(r.invert()).multiply(wq(x))); }
   }
 }
@@ -460,7 +469,7 @@ function setupModelRig(o, root, vrm) {
     const bone = (b) => vrm.humanoid.getNormalizedBoneNode(b);
     const hips = bone("hips");
     const hipsY = hips ? hips.getWorldPosition(new THREE.Vector3()).y - root.getWorldPosition(new THREE.Vector3()).y : 0.92;
-    return { kind: "vrm", vrm, bone, height, hipsRest: hips ? hips.position.clone() : new THREE.Vector3(), hipsScale: Math.max(1e-3, hipsY / Math.max(1e-3, root.getWorldScale(vTmp).y)) / 0.92, ankleRest: ankleRestOf(root, bone("leftFoot")) };
+    return { kind: "vrm", vrm, vrm0: !!(vrm.meta && vrm.meta.metaVersion === "0"), bone, height, hipsRest: hips ? hips.position.clone() : new THREE.Vector3(), hipsScale: Math.max(1e-3, hipsY / Math.max(1e-3, root.getWorldScale(vTmp).y)) / 0.92, ankleRest: ankleRestOf(root, bone("leftFoot")) };
   }
   const map = (CHAR.rigs || {})[o.id] || {};
   const rootInv = root.getWorldQuaternion(new THREE.Quaternion()).invert();
@@ -1103,8 +1112,10 @@ const SCENE_CLIP_JS = `dionysus.clip({
     worldFrame = { s, cam: camera };
     for (const o of s.objects) { const n = nodes.get(o.id); if (n) applyObject(n, o, time); }
     applyHolds(s.objects);
-    // Scene Phase 10 (#365): the depth the water's shoreline reads (only scenes with a shore).
-    if (shoreWaters.length) renderShoreDepth(rw, rh);
+    // Scene Phase 10 (#365): the depth the water's shoreline reads (only scenes with a shore); P107 / P108: the god rays
+    // and the lamp halos read it too (only scenes with them).
+    depthFresh = false;
+    if (shoreWaters.length || halos.length || (post && post.rays)) renderShoreDepth(rw, rh);
     if (post) renderPost(s, rw, rh, ss, time);
     else renderer.render(scene, camera);
   },

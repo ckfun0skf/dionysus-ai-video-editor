@@ -27,6 +27,12 @@ import { characterDataTag, SCENE_BUILD_JS, sceneFileUse, scenePageKey, worldData
  *                                                                              failed, were stopped or are slow)
  *   page → editor  {type:"scene-edit:drag", phase, id, value}                (phase start | move | end | cancel; value
  *                                                                              {position, rotation (deg, XYZ), scale})
+ *
+ * P106: every camera of world.cameras is drawn too (a blue body with its frustum; tapping one picks `cam:<id>`), the
+ * default camera's body shows the default camera (not the one seen at the playhead), and `opts.viewfinder`
+ * { camera, label, shapes } shows a picture through that camera (null: the one seen at the playhead) in a corner,
+ * with the framing guides' shapes (domain/sceneGuides.ts guideShapes) drawn over it. The viewfinder is rendered with
+ * the editor's helpers hidden; like the rest of this page it never reaches a clip frame or an export.
  */
 export const SCENE_EDIT_JS = `import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
@@ -70,6 +76,77 @@ const handles = lightNodes.map((L, i) => {
   return { L, h, helper };
 });
 function syncLight(x) { x.L.position.copy(x.h.position); x.L.updateMatrixWorld(); x.helper.update(); }
+// P106: the other cameras (world.cameras), and the viewfinder: a picture through one camera in a corner.
+const camRigs = new Map();
+const camMat = new THREE.MeshBasicMaterial({ color: 0x8fb8ff });
+function camRig(id) {
+  let r = camRigs.get(id); if (r) return r;
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.15, 0.18), camMat));
+  const l = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.065, 0.1, 16), camMat); l.rotation.x = Math.PI / 2; l.position.z = 0.13; g.add(l);
+  g.userData.sceneId = "cam:" + id;
+  const cam = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 1), helper = new THREE.CameraHelper(cam);
+  scene.add(g); scene.add(helper);
+  r = { g, cam, helper }; camRigs.set(id, r); return r;
+}
+function applyCams(s) {
+  const seen = new Set();
+  for (const c of Array.isArray(s.cameras) ? s.cameras : []) {
+    if (!c || c.id === "camera") continue;
+    const r = camRig(c.id); seen.add(c.id);
+    const p = new THREE.Vector3().fromArray(c.position), t = new THREE.Vector3().fromArray(c.target);
+    r.g.position.copy(p); r.g.lookAt(t);
+    r.cam.position.copy(p); r.cam.lookAt(t); r.cam.fov = c.fov; r.cam.aspect = opts.aspect || 16 / 9;
+    const d = Math.max(0.3, p.distanceTo(t)); r.cam.near = Math.min(0.1, d / 10); r.cam.far = d;
+    r.cam.updateProjectionMatrix(); r.cam.updateMatrixWorld(); r.helper.update();
+  }
+  for (const [id, r] of camRigs) r.g.visible = r.helper.visible = seen.has(id);
+}
+const vfCam = new THREE.PerspectiveCamera(40, 16 / 9, 0.05, 500);
+const vfBox = document.createElement("div");
+vfBox.style.cssText = "position:fixed;display:none;pointer-events:none;box-sizing:border-box;border:1px solid rgba(255,255,255,0.85);box-shadow:0 0 0 1px rgba(0,0,0,0.5),0 4px 16px rgba(0,0,0,0.45);border-radius:3px";
+const vfLines = document.createElement("canvas"); vfLines.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
+const vfLabel = document.createElement("div"); vfLabel.style.cssText = "position:absolute;left:0;top:-18px;font:11px/16px sans-serif;color:#fff;text-shadow:0 1px 2px #000;white-space:nowrap";
+vfBox.append(vfLines, vfLabel); document.body.append(vfBox);
+const vfRect = () => {
+  const W = innerWidth || 1, H = innerHeight || 1, a = opts.aspect || 16 / 9;
+  let w = Math.min(W * (opts.touch ? 0.42 : 0.3), 360), h = w / a;
+  if (h > H * 0.38) { h = H * 0.38; w = h * a; }
+  return { x: Math.round(W - w - 10), y: Math.round(H - h - 10), w: Math.round(w), h: Math.round(h) };
+};
+function editHelpers() {
+  const out = [grid, tc, outline, shotHelper, rig, aim, aimLine];
+  for (const x of handles) if (x) out.push(x.h, x.helper);
+  for (const r of camRigs.values()) out.push(r.g, r.helper);
+  return out;
+}
+function drawViewfinder() {
+  const v = opts.viewfinder;
+  if (!v || !st) { vfBox.style.display = "none"; return; }
+  const c = (v.camera && Array.isArray(st.cameras) && st.cameras.find((x) => x && x.id === v.camera)) || st.camera;
+  const r = vfRect(), H = innerHeight || 1;
+  vfCam.fov = c.fov; vfCam.aspect = r.w / r.h;
+  vfCam.position.fromArray(c.position); vfCam.lookAt(c.target[0], c.target[1], c.target[2]); vfCam.updateProjectionMatrix();
+  const hidden = editHelpers().filter((o) => o.visible);
+  for (const o of hidden) o.visible = false;
+  renderer.setScissorTest(true);
+  renderer.setViewport(r.x, H - r.y - r.h, r.w, r.h); renderer.setScissor(r.x, H - r.y - r.h, r.w, r.h);
+  renderer.render(scene, vfCam);
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, innerWidth || 1, H);
+  for (const o of hidden) o.visible = true;
+  vfBox.style.display = "block"; vfBox.style.left = r.x + "px"; vfBox.style.top = r.y + "px"; vfBox.style.width = r.w + "px"; vfBox.style.height = r.h + "px";
+  vfLabel.textContent = typeof v.label === "string" ? v.label : "";
+  const dpr = Math.min(2, window.devicePixelRatio || 1), cw = Math.round(r.w * dpr), ch = Math.round(r.h * dpr);
+  if (vfLines.width !== cw || vfLines.height !== ch) { vfLines.width = cw; vfLines.height = ch; }
+  const g = vfLines.getContext("2d"); g.clearRect(0, 0, cw, ch);
+  const sh = v.shapes || { lines: [], boxes: [] };
+  for (const [color, width] of [["rgba(0,0,0,0.45)", 2.5 * dpr], ["rgba(255,255,255,0.8)", dpr]]) {
+    g.strokeStyle = color; g.lineWidth = width; g.setLineDash([]); g.beginPath();
+    for (const l of sh.lines || []) { g.moveTo(l[0] * cw, l[1] * ch); g.lineTo(l[2] * cw, l[3] * ch); }
+    g.stroke();
+    for (const b of sh.boxes || []) { g.setLineDash(b.dashed ? [5 * dpr, 4 * dpr] : []); g.strokeRect(b.x * cw, b.y * ch, b.w * cw, b.h * ch); }
+  }
+}
 function applyEditLights(list) {
   lightNodes.forEach((L, i) => {
     const l = list[i]; if (!l) return;
@@ -89,7 +166,7 @@ const post = (m) => parent.postMessage(m, "*");
 const r3 = (x) => Math.round(x * 1000) / 1000;
 const valueOf = (n) => ({ position: n.position.toArray().map(r3), rotation: [n.rotation.x / D, n.rotation.y / D, n.rotation.z / D].map(r3), scale: n.scale.toArray().map(r3) });
 function size() { const w = innerWidth || 1, h = innerHeight || 1; renderer.setSize(w, h, false); view.aspect = w / h; view.updateProjectionMatrix(); }
-function draw() { if (outline.visible) outline.update(); renderer.render(scene, view); }
+function draw() { if (outline.visible) outline.update(); renderer.render(scene, view); drawViewfinder(); }
 function home() {
   if (!st) return;
   const p = new THREE.Vector3().fromArray(st.camera.position), t = new THREE.Vector3().fromArray(st.camera.target);
@@ -102,9 +179,12 @@ function home() {
 }
 function apply(s) {
   applyLook(s, false); // Scene Phase 1 (#350): background, sky and fog (the lights come from the editor)
-  if (!(dragging && tc.object === rig)) rig.position.fromArray(s.camera.position);
-  if (!(dragging && tc.object === aim)) aim.position.fromArray(s.camera.target);
-  shot.fov = s.camera.fov; shot.aspect = opts.aspect || 16 / 9; syncRig();
+  // P106: the default camera's body shows the default camera, also while a shot shows another one.
+  const dc = (Array.isArray(s.cameras) && s.cameras.find((c) => c && c.id === "camera")) || s.camera;
+  if (!(dragging && tc.object === rig)) rig.position.fromArray(dc.position);
+  if (!(dragging && tc.object === aim)) aim.position.fromArray(dc.target);
+  shot.fov = dc.fov; shot.aspect = opts.aspect || 16 / 9; syncRig();
+  applyCams(s);
   worldFrame = { s, cam: null }; // Scene Phase 5 (#354): world pieces animate; no distance culling in the Edit view
   for (const o of s.objects) {
     const n = nodes.get(o.id); if (!n) continue;
@@ -153,7 +233,7 @@ const up = (e) => {
   if (!t || gestureDragged || e.type === "pointercancel" || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 6) return;
   const r = canvas.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), view);
-  const roots = [...[...nodes.values()].map((n) => n.node).filter((m) => m.visible), rig, aim, ...handles.filter(Boolean).map((x) => x.h)];
+  const roots = [...[...nodes.values()].map((n) => n.node).filter((m) => m.visible), rig, aim, ...handles.filter(Boolean).map((x) => x.h), ...[...camRigs.values()].filter((r) => r.g.visible).map((r) => r.g)];
   const hit = ray.intersectObjects(roots, true)[0];
   let id = null;
   for (let o = hit && hit.object; o; o = o.parent) if (o.userData.sceneId) { id = o.userData.sceneId; break; }
