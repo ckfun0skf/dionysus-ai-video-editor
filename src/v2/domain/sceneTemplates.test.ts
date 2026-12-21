@@ -40,6 +40,13 @@ describe("built-in scene templates", () => {
     expect(sceneShots(d)[0].at).toBe(0);
   });
 
+  it("exports at 2x by default; a project template keeps what it saved", () => {
+    for (const t of SCENE_TEMPLATES) expect(must(sceneFromTemplate(t.id, { style: "anime", timeOfDay: "night" })).doc.world?.export, t.id).toEqual({ supersample: 2 });
+    const saved = (world: SceneDoc["world"]) => ({ "my/t": { id: "my/t", title: "Mine", kind: "template", license: "x", block: { scene: { format: "dionysus.scene/1", world, objects: [{ id: "a", shape: "box" }] } } } }) as unknown as SceneLibraryStore;
+    expect(must(sceneFromTemplate("my/t", {}, saved({}))).doc.world?.export).toBeUndefined();
+    expect(must(sceneFromTemplate("my/t", {}, saved({ export: { supersample: 3 } }))).doc.world?.export).toEqual({ supersample: 3 });
+  });
+
   it("is deterministic", () => {
     for (const t of SCENE_TEMPLATES) expect(JSON.stringify(must(sceneFromTemplate(t.id, { timeTo: "night", blocking: "camera pushes in" })).doc)).toBe(JSON.stringify(must(sceneFromTemplate(t.id, { timeTo: "night", blocking: "camera pushes in" })).doc));
   });
