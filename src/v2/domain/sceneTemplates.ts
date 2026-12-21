@@ -134,6 +134,8 @@ export interface TemplateReport {
 // ---------------------------------------------------------------------------------------------- the built-in templates
 
 const OUT = { width: 0.03 };
+/** Scenes made from a built-in template export at 2× and scale down (clean edges); project templates keep what they saved. */
+const TEMPLATE_SUPERSAMPLE = 2;
 const toon = (outline = true): SceneObject["material"] => ({ type: "toon", steps: 3, ...(outline ? { outline: OUT } : {}) });
 const box = (id: string, size: Vec3, position: Vec3, color: string, extra: Partial<SceneObject> = {}): SceneObject => ({ id, shape: "box", size, position, color, material: toon(false), ...extra });
 const glow = (id: string, position: Vec3, color: string, size = 0.08, strength = 1.4): SceneObject => ({ id, shape: "sphere", size, position, color, material: { type: "toon", steps: 3, emissive: color, emissiveIntensity: strength } });
@@ -522,6 +524,7 @@ function compileSpec(t: SceneTemplateSpec, o: TemplateOverrides, lib: SceneLibra
     shots.push({ at, camera: c.id, name: c.name });
   }
   if (shots.length > 1) d = setSceneShots(d, shots);
+  d = { ...d, world: { ...worldOf(d), export: { supersample: TEMPLATE_SUPERSAMPLE } } as SceneDoc["world"] };
   return { doc: d, notes, roles, subjects };
 }
 

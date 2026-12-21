@@ -132,6 +132,7 @@ function buildScatter(o, d, sources) {
   const col = new THREE.Color();
   // Scene Phase 10 (#365): outlines and swaying shadows with fullSway; simple far meshes with lod.simplify.
   const spec = matSpec(o), outlineSpec = d.fullSway && spec && spec.outline ? spec.outline : null;
+  if (outlineSpec) outlineNormals(sources.map((s) => s.geometry));
   for (const s of sources) {
     const m = s.material;
     const su = d.wind > 0 ? swayMaterial(m, height) : null;

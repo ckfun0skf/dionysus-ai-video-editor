@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "project": "Dionysus",
-  "updatedAt": "2026-12-14",
+  "updatedAt": "2026-12-21",
   "sourceOfTruth": "public/doc/tasks.json on main (see docs/v2/MODULE_DESIGN.md §14)",
   "statusDefinitions": {
     "done": "Implementation exists and has evidence; release/browser validation may still be pending.",
@@ -3574,6 +3574,12 @@
         {
           "id": "P112-SCENE-REVIEW-CAMERA",
           "title": "Fix: review_scene { camera } and check_scene { camera } now render through the asked camera. The temporary review clip only named its version in source.versionId, and versionOfPlacement prefers the asset's selected version, so the stills showed the stored scene with its own shots while the sheet was labelled with the asked camera. The review clip is now pinned (versionId) to the review copy, which cuts to that camera from 0 s; this fixes the contact sheet and check_scene's light measurement. An unknown camera id is refused with the valid ids. Browser check (headless Chrome, SwiftShader, WebMCP): docs/v2/benchmark/review-camera-before.jpg / -after.jpg. Tests: clipTypes/scene/sceneStageTools.test.ts.",
+          "status": "in_progress",
+          "progress": 90
+        },
+        {
+          "id": "P113-SCENE-OUTLINES",
+          "title": "Scene outlines: the inverted hull is pushed along position-averaged directions in a separate outlineNormal attribute (mitred, joined across a model's material parts), so hard edges no longer break into slabs; the layers of a thin two-sided sheet (the tent) are kept apart so no side turns black. The width is in scene units at any model scale and at most 0.4 % of the frame height; works with skinning, morph targets, instances and swaying scatters (src/v2/render/sceneOutlinePage.ts). Built-in scene templates export at 2x supersampling by default; saved scenes and project templates are unchanged. Images and export timing: docs/v2/benchmark/outline-supersample.md. Tests: sceneOutlinePage.test, sceneTemplates.test.",
           "status": "in_progress",
           "progress": 90
         }

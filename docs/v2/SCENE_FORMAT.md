@@ -169,7 +169,7 @@ optional: a scene without them renders exactly as before.
 | `steps` | toon bands, 2–8 (default 3) |
 | `roughness`, `metalness` | 0–1 (standard) |
 | `emissive`, `emissiveIntensity` | glow colour and strength (standard and toon): what bloom picks up |
-| `outline` | `true` or `{ color (default #101014), width (units, default 0.02) }`: an inverted hull (a back-face shell pushed out along the normals) that follows skinning and morph targets |
+| `outline` | `true` or `{ color (default #101014), width (scene units at any model scale, default 0.02; at most 0.4 % of the frame height on screen, a little more at corners) }`: an inverted hull (a back-face shell pushed out along position-averaged normals, so hard edges stay joined) that follows skinning, morph targets and instances |
 | `rim` | `true` or `{ color, strength (default 0.6), power (default 3) }`: a fresnel edge light (not unlit) |
 
 `"material": "toon"` is short for `{ "type": "toon" }`. On a GLB model a `type` converts every material (colour,
@@ -616,6 +616,9 @@ Overrides (the agent tool `use_template` and the editor take the same):
 
 Cameras that frame a role are framed on it at their cut with a `frame` event (so they follow the blocking), and after
 the blocking they are turned to another angle while the checks find the subject hidden or outside the frame.
+
+A scene made from a built-in template exports at 2× (`world.export.supersample: 2`); set it to 1 for the fastest export.
+Scenes and project templates saved before keep their own setting.
 
 **Project templates.** Any scene can be saved as a template (`save_asset` kind `template`, or the editor's *Save as
 template…*): a project library entry `{ kind: "template", block: { scene } }` holding the whole scene; its embedded

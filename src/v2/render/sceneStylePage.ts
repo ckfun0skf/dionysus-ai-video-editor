@@ -170,7 +170,7 @@ function simplifyGeometry(g, cells) {
   for (let c = 0; c < m; c++) { const w = sum[c * 4 + 3]; p[c * 3] = sum[c * 4] / w; p[c * 3 + 1] = sum[c * 4 + 1] / w; p[c * 3 + 2] = sum[c * 4 + 2] / w; }
   out.setAttribute("position", new THREE.BufferAttribute(p, 3));
   for (const [name, a] of Object.entries(g.attributes)) {
-    if (name === "position" || name === "normal") continue;
+    if (name === "position" || name === "normal" || name === "outlineNormal") continue;
     const s = a.itemSize, arr = new Float32Array(m * s);
     for (let c = 0; c < m; c++) for (let j = 0; j < s; j++) arr[c * s + j] = a.getComponent(first[c], j);
     out.setAttribute(name, new THREE.BufferAttribute(arr, s, a.normalized));

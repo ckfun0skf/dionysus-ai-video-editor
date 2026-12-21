@@ -5,6 +5,7 @@ import { glbInfoOfDataUrl } from "../domain/glb";
 import { writeManifest } from "../domain/htmlClipPackage";
 import { sceneWorldData, worldTextures } from "../domain/sceneWorld";
 import { SCENE_WORLD_JS } from "./sceneWorldPage";
+import { SCENE_OUTLINE_JS } from "./sceneOutlinePage";
 import { SCENE_STYLE_JS, SCENE_STYLE_POST_JS } from "./sceneStylePage";
 import { styledDoc } from "../domain/sceneStyle";
 
@@ -613,8 +614,8 @@ function applyLights(list) {
   updateHalos();
 }
 // Scene Phase 1: materials. "standard" is the old look; "toon" bands the light (a gradient map of "steps"); "unlit"
-// ignores lights; "rim" adds a fresnel edge; "outline" adds an inverted hull (a back-face shell pushed out along the
-// normals) that follows skinning and morphs.
+// ignores lights; "rim" adds a fresnel edge; "outline" adds an inverted hull (sceneOutlinePage.ts)
+// that follows skinning and morphs.
 const matSpec = (o) => (typeof o.material === "string" ? { type: o.material } : isObj(o.material) ? o.material : null);
 const gradients = new Map();
 function gradientMap(steps) {
@@ -659,29 +660,12 @@ function styleMaterial(x, spec) {
   addCel(m, spec);
   return m;
 }
-const outlineMats = new Map();
-function outlineMaterial(spec) {
-  const o = isObj(spec) ? spec : {};
-  const color = o.color || "#101014", width = typeof o.width === "number" ? o.width : 0.02, key = color + "|" + width;
-  const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
-  m.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\\ntransformed += normalize(normal) * " + width.toFixed(5) + ";"); };
-  m.customProgramCacheKey = () => "outline" + key;
-  return m;
-}
-// Add an outline shell to a mesh (a child with the same geometry, skeleton and morphs); returns its material.
-function addOutline(mesh, spec) {
-  const mat = outlineMaterial(spec);
-  const hull = mesh.isSkinnedMesh ? new THREE.SkinnedMesh(mesh.geometry, mat) : new THREE.Mesh(mesh.geometry, mat);
-  if (mesh.isSkinnedMesh) hull.bind(mesh.skeleton, mesh.bindMatrix);
-  if (mesh.morphTargetInfluences) { hull.morphTargetInfluences = mesh.morphTargetInfluences; hull.morphTargetDictionary = mesh.morphTargetDictionary; }
-  hull.castShadow = false; hull.receiveShadow = false; hull.frustumCulled = false; hull.userData.outline = true;
-  mesh.add(hull);
-  return mat;
-}
-// A model's or script's tree in the object's style: each mesh's materials converted / styled, an outline per mesh.
+${SCENE_OUTLINE_JS}// A model's or script's tree in the object's style: each mesh's materials converted / styled, an outline per mesh.
+// Returns the outlined parts (syncOutlines).
 function styleTree(root, spec, mats) {
   const meshes = [];
   root.traverse((n) => { if (n.isMesh && !n.userData.outline) meshes.push(n); });
+  const parts = spec && spec.outline ? outlineParts(meshes) : [];
   for (const n of meshes) {
     if (shadows) { n.castShadow = true; n.receiveShadow = true; }
     if (!spec) continue;
@@ -693,6 +677,7 @@ function styleTree(root, spec, mats) {
     n.material = Array.isArray(n.material) ? next : next[0];
     if (spec.outline) { const om = addOutline(n, spec.outline); if (mats) mats.push({ m: om, opacity: 1, transparent: false }); }
   }
+  return parts.map((p) => ({ meshes: p, sig: outlineSig(p) }));
 }
 // Scene Phase 1: fog (values per frame from state.fog).
 if (isObj(world.fog)) scene.fog = world.fog.type === "exp2" ? new THREE.FogExp2(0x000000, 0.03) : new THREE.Fog(0x000000, 10, 60);
@@ -934,11 +919,12 @@ async function loadScripts(ctx) {
       if (!obj || !obj.isObject3D) { scriptNote(o.id, "build must return a THREE.Object3D (a Mesh, Points, Group…); a " + shape + " is drawn instead."); continue; }
       const group = new THREE.Group(); group.rotation.order = "XYZ"; group.add(obj);
       // Scene Phase 1 (#350): a Script object opts in to a material style by having "material".
-      try { styleTree(obj, matSpec(o), null); } catch (err) { scriptNote(o.id, "its material style couldn't be applied: " + errText(err)); }
+      let outlines = [];
+      try { outlines = styleTree(obj, matSpec(o), null); } catch (err) { scriptNote(o.id, "its material style couldn't be applied: " + errText(err)); }
       const old = nodes.get(o.id);
       scene.remove(old.node); old.node.geometry.dispose(); old.node.material.dispose();
       scene.add(group);
-      nodes.set(o.id, { node: group, tint: false, mats: [], script: { id: o.id, obj, update: typeof mod.update === "function" ? mod.update : null, params, ctx: sctx } });
+      nodes.set(o.id, { node: group, tint: false, mats: [], script: { id: o.id, obj, update: typeof mod.update === "function" ? mod.update : null, params, ctx: sctx, outlines } });
     }
   } finally { checker.stop(); }
 }
@@ -948,6 +934,7 @@ function runScript(n, t) {
   try {
     const a = realNow();
     s.update(s.obj, t, s.params, s.ctx);
+    syncOutlines(s.outlines);
     const ms = realNow() - a;
     if (ms > UPDATE_WARN_MS) scriptNote(s.id, "update took " + Math.round(ms) + " ms for one frame (keep it under " + UPDATE_WARN_MS + " ms: export waits for every frame).", "slow");
   } catch (err) { scriptNote(s.id, "update failed (first at " + +t.toFixed(3) + " s): " + errText(err), "update"); }
